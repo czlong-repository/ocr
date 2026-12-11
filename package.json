@@ -4,6 +4,8 @@
   "version": "0.1.0",
   "description": "截屏取字，原文与译文并排成页",
   "author": "拾字",
+  "homepage": "https://example.com/shizi",
+  "desktopName": "shizi.desktop",
   "main": "electron/main.js",
   "private": true,
   "scripts": {
@@ -11,16 +13,15 @@
     "build": "vite build",
     "start": "npm run build && electron .",
     "dist": "npm run dist:win",
-    "dist:win": "npm run build && electron-packager . 拾字 --platform=win32 --arch=x64 --out=release --overwrite --asar.unpackDir=node_modules/uiohook-napi --prune --icon=electron/assets/icon.ico --ignore=\"^/(src|release|\\.git|\\.screenshots|ui-prototypes\\.html|home-prototypes\\.html|icon-prototypes\\.html|ui-directions\\.html|vibe_images|\\.trae-html-share-packages|index\\.html|capture\\.html|vite\\.config\\.mjs|拾字-win32-x64\\.zip)\"",
-    "dist:mac": "npm run build && electron-packager . 拾字 --platform=darwin --arch=arm64,x64 --out=release --overwrite --asar.unpackDir=node_modules/uiohook-napi --prune --ignore=\"^/(src|release|\\.git|\\.screenshots|ui-prototypes\\.html|home-prototypes\\.html|icon-prototypes\\.html|ui-directions\\.html|vibe_images|\\.trae-html-share-packages|index\\.html|capture\\.html|vite\\.config\\.mjs|拾字-win32-x64\\.zip)\"",
-    "dist:linux": "npm run build && electron-packager . 拾字 --platform=linux --arch=x64,arm64 --out=release --overwrite --asar.unpackDir=node_modules/uiohook-napi --prune --icon=electron/assets/icon.png --ignore=\"^/(src|release|\\.git|\\.screenshots|ui-prototypes\\.html|home-prototypes\\.html|icon-prototypes\\.html|ui-directions\\.html|vibe_images|\\.trae-html-share-packages|index\\.html|capture\\.html|vite\\.config\\.mjs|拾字-win32-x64\\.zip)\""
+    "dist:win": "npm run build && electron-builder --win nsis --x64",
+    "dist:linux": "npm run build && electron-builder --linux deb --arm64",
+    "dist:mac": "npm run build && electron-builder --mac dmg --arm64 --x64"
   },
   "dependencies": {
     "uiohook-napi": "^1.5.5",
     "vue": "^3.5.12"
   },
   "devDependencies": {
-    "@electron/packager": "^18.3.6",
     "@fontsource/fraunces": "^5.1.0",
     "@fontsource/ibm-plex-mono": "^5.1.0",
     "@fontsource/newsreader": "^5.1.0",
@@ -29,7 +30,87 @@
     "concurrently": "^9.1.0",
     "cross-env": "^7.0.3",
     "electron": "32.3.3",
+    "electron-builder": "^26.18.0",
     "vite": "^5.4.10",
     "wait-on": "^8.0.1"
+  },
+  "build": {
+    "appId": "com.shizi.ocr",
+    "productName": "拾字",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "shared/**/*",
+      "dist/**/*",
+      "package.json",
+      "!**/*.map"
+    ],
+    "asarUnpack": [
+      "node_modules/uiohook-napi/**"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "icon": "electron/assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "拾字",
+      "installerIcon": "electron/assets/icon.ico",
+      "uninstallerIcon": "electron/assets/icon.ico",
+      "installerHeaderIcon": "electron/assets/icon.ico",
+      "artifactName": "拾字-${version}-安装包.${ext}"
+    },
+    "linux": {
+      "icon": "electron/assets/icon.png",
+      "category": "Utility",
+      "executableName": "shizi",
+      "syncDesktopName": true,
+      "synopsis": "截屏取字，原文与译文并排成页",
+      "maintainer": "拾字 <shizi@localhost>",
+      "artifactName": "拾字-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "libx11-6",
+        "libxrandr2",
+        "libxt6",
+        "libatspi2.0-0",
+        "libsecret-1-0"
+      ]
+    },
+    "mac": {
+      "icon": "electron/assets/icon.png",
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "拾字-${version}-${arch}.${ext}"
+    }
   }
 }

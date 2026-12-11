@@ -49,18 +49,20 @@ npm run build    # 仅构建前端
 ## 打包
 
 ```bash
-npm run dist:win    # Windows x64
-npm run dist:mac    # macOS arm64 + x64
-npm run dist:linux  # Linux x64 + arm64
+npm run dist:win           # Windows x64 安装包（NSIS，可选安装目录）
+npm run dist:mac           # macOS dmg（arm64 + x64）
+npm run dist:linux         # Linux arm64 deb
 ```
 
-产物输出到 `release/`。
+Windows 产物输出到 `release/拾字-<版本>-安装包.exe`，其余产物输出到 `release/`。
 
 注意事项：
 
 - 原生模块 `uiohook-napi` 按平台自带预编译文件，无需本地编译
-- macOS / Linux 安装包应在对应系统上打包；在 Windows 上交叉打包会丢失可执行权限，macOS 还会被 Gatekeeper 拦截
+- deb 需在 Linux 上打包（依赖 fpm），dmg 需在 macOS 上打包；在 Windows 上只能产出 Windows 安装包
+- deb 已声明 `libxtst6`、`libx11-6`、`libxrandr2`、`libxt6` 等依赖，`apt install ./拾字-<版本>-arm64.deb` 会自动补齐，缺少这些库时全局鼠标监听会启动失败
 - macOS 未签名应用首次打开需右键打开，或在「隐私与安全性」中放行；修改屏幕录制权限后需重启应用
+- 仓库当前没有配置代码签名：Windows 安装包未签名（首次运行可能出现 SmartScreen 提示），macOS 产物未签名/未公证
 
 ## 使用
 
