@@ -25,6 +25,24 @@ const LANGUAGE_LABEL = {
   en: 'English'
 }
 
+// 判断一段文字以哪种语言为主：汉字数量与拉丁字母数量比较
+function dominantLang(text) {
+  const value = String(text || '')
+  const cjk = (value.match(/[\u4e00-\u9fff]/g) || []).length
+  const latin = (value.match(/[A-Za-z]/g) || []).length
+  if (!cjk && !latin) return ''
+  return cjk >= latin * 0.5 ? 'zh' : 'en'
+}
+
+// 原文本身已经是目标语言时，译文必须原样保留。
+// 提示词已经这样要求，但个别模型仍会翻成另一种语言，这里再做一次确定性兜底。
+function alignTranslation(original, translation, targetLang) {
+  const target = targetLang === 'en' ? 'en' : 'zh'
+  if (dominantLang(original) !== target) return translation
+  if (dominantLang(translation) === target) return translation
+  return original
+}
+
 class OcrError extends Error {
   constructor(code, message) {
     super(message)
@@ -35,11 +53,10 @@ class OcrError extends Error {
 
 function buildPrompt(targetLang) {
   const target = LANGUAGE_LABEL[targetLang] || LANGUAGE_LABEL.zh
-  const fallback = targetLang === 'en' ? LANGUAGE_LABEL.zh : LANGUAGE_LABEL.en
   return [
     '你是一名严谨的 OCR 与翻译引擎。',
     '第一步：逐字识别图片中的全部可见文字，保持原始阅读顺序和段落换行，不要增删内容，不要描述画面。',
-    `第二步：把识别结果翻译为${target}；如果识别结果本身已经是${target}，则翻译为${fallback}。`,
+    `第二步：把识别结果翻译为${target}；如果识别结果本身已经是${target}，原样保留，不要翻译成其他语言。`,
     '只输出一个 JSON 对象，不要输出 Markdown 代码块或任何解释：',
     '{"original":"原文","translation":"译文","source_lang":"原文语言代码，如 en、zh、ja"}'
   ].join('\n')
@@ -265,7 +282,11 @@ async function recognize({
       }
 
       const data = await response.json()
-      return parseContent(data)
+      const parsed = parseContent(data)
+      return {
+        ...parsed,
+        translation: alignTranslation(parsed.original, parsed.translation, targetLang)
+      }
     } catch (err) {
       if (err instanceof OcrError) {
         if (err.code === 'RATE_LIMIT' && attempt < attempts) {
@@ -413,10 +434,11 @@ async function translateText({ providerId, baseURL, providerName, apiKey, target
   const messages = [
     {
       role: 'user',
-      content: `请把下面的文本翻译成${target}，只输出译文，不要解释，不要保留原文。\n\n${text}`
+      content: `请把下面的文本翻译成${target}，只输出译文，不要解释，不要保留原文。如果原文已经是${target}，原样输出，不要翻译成其他语言。\n\n${text}`
     }
   ]
-  return requestText({ providerId, baseURL, providerName, apiKey, model, messages })
+  const translated = await requestText({ providerId, baseURL, providerName, apiKey, model, messages })
+  return alignTranslation(text, translated, targetLang)
 }
 
 // ---------- 讯飞：OCR 大模型 + 机器翻译 ----------
@@ -706,9 +728,9 @@ async function translateXfyun({ appId, apiKey, apiSecret, targetLang, text }) {
   }
 
   const from = /[\u4e00-\u9fff]/.test(text) ? 'cn' : 'en'
-  let to = targetLang === 'en' ? 'en' : 'cn'
-  // 原文已经是目标语言时，反向翻译，保持原文/译文两栏都有内容
-  if (from === to) to = to === 'cn' ? 'en' : 'cn'
+  const to = targetLang === 'en' ? 'en' : 'cn'
+  // 原文已经是目标语言时不调用接口，直接原样保留
+  if (from === to) return text
 
   const chunks = splitXfyunChunks(text, XFYUN_MT_CHUNK_BYTES)
   if (!chunks.length) throw new OcrError('EMPTY', '没有可翻译的文字。')
