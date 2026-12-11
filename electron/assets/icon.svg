@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- 拾字 · 线装（透明底）：靛青书衣、白纸题签、朱色订线 -->
+  <g transform="translate(256 256) scale(1.15) translate(-260.25 -259.7)">
+    <g transform="rotate(-4 256 256)">
+      <rect x="120" y="64" width="280" height="392" fill="#FBF8F0" stroke="#16283F" stroke-opacity=".35" stroke-width="1.5"/>
+      <path d="M123.5 66V452.5H398M126.5 66V450.5H398" fill="none" stroke="#16283F" stroke-opacity=".24" stroke-width="1"/>
+      <rect x="128" y="64" width="272" height="384" fill="#2C4A70"/>
+      <path d="M344 67V445M344 67H400M344 445H400M344 112H400M344 208H400M344 304H400M344 400H400" fill="none" stroke="#B93C22" stroke-width="6"/>
+      <g fill="#F8F3E8">
+        <circle cx="344" cy="112" r="4"/>
+        <circle cx="344" cy="208" r="4"/>
+        <circle cx="344" cy="304" r="4"/>
+        <circle cx="344" cy="400" r="4"/>
+      </g>
+      <rect x="152" y="96" width="52" height="204" fill="#F8F3E8"/>
+      <rect x="157" y="101" width="42" height="194" fill="none" stroke="#16283F" stroke-width="1.5"/>
+      <g transform="translate(178 136)"><path d="M-11 -11H11V11H-11Z" fill="none" stroke="#16283F" stroke-width="4.5"/></g>
+      <g transform="translate(178 184)"><path d="M-13 0H13M0 -13V13" fill="none" stroke="#16283F" stroke-width="4.5"/></g>
+      <g transform="translate(178 232)"><path d="M-13 -4H13M0 -13C0 -3 -5 7 -13 13M0 -3C3 5 7 10 13 13" fill="none" stroke="#16283F" stroke-width="4.5"/></g>
+      <rect x="168" y="258" width="20" height="20" fill="#B93C22"/>
+      <g transform="translate(176 392)">
+        <rect x="-24" y="-24" width="48" height="48" fill="#B93C22"/>
+        <path d="M-3 -21L2 -13M-19 -9H19M9 -9C5 2 -4 12 -18 20M1 3C6 10 12 16 20 20" transform="scale(.95)" fill="none" stroke="#F8F3E8" stroke-width="6"/>
+      </g>
+    </g>
+  </g>
+</svg>

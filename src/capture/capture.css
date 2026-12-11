@@ -1,0 +1,19 @@
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #000;
+}
+
+body {
+  font-family: 'Sometype Mono', 'Sarasa Mono SC', '等距更纱黑体 SC', 'Cascadia Mono', Consolas,
+    'Microsoft YaHei UI', 'PingFang SC', monospace;
+  user-select: none;
+  cursor: crosshair;
+}
+
+img {
+  -webkit-user-drag: none;
+}

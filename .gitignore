@@ -1,0 +1,45 @@
+# 依赖
+node_modules/
+
+# 构建产物
+dist/
+release/
+
+# 打包产物
+*.zip
+*.7z
+*.tar.gz
+
+# 设计原型与素材（不参与打包，也不入仓库）
+home-prototypes.html
+icon-prototypes.html
+ui-prototypes.html
+ui-directions.html
+vibe_images/
+.trae-html-share-packages/
+
+# 截图与调试输出
+.screenshots/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# 临时文件
+.tmp/
+temp/
+uploads/
+.uploads/
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+
+# 本地环境变量
+.env
+.env.local
+.env.*.local

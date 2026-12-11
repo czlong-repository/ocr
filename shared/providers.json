@@ -1,0 +1,36 @@
+[
+  {
+    "id": "xfyun",
+    "name": "讯飞",
+    "baseURL": "https://cbm01.cn-huabei-1.xf-yun.com/v1/private/se75ocrbm",
+    "defaultModel": "OCR 大模型",
+    "keyUrl": "https://console.xfyun.cn/services/se75ocrbm",
+    "note": "通用文档识别（OCR 大模型）；翻译用同一应用的机器翻译，可在控制台免费领取 200 万字符。"
+  },
+  {
+    "id": "siliconflow",
+    "name": "硅基流动",
+    "baseURL": "https://api.siliconflow.cn/v1/chat/completions",
+    "defaultModel": "deepseek-ai/DeepSeek-OCR",
+    "retiredModels": ["THUDM/GLM-4.1V-9B-Thinking"],
+    "keyUrl": "https://cloud.siliconflow.cn/account/ak",
+    "note": "免费 OCR，自动用 Hunyuan-MT 翻译。"
+  },
+  {
+    "id": "zhipu",
+    "name": "智谱",
+    "baseURL": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+    "defaultModel": "glm-4.6v-flash",
+    "keyUrl": "https://bigmodel.cn/apikey/platform",
+    "note": "glm-4.6v-flash 免费，128K 上下文。"
+  },
+  {
+    "id": "dashscope",
+    "name": "通义百炼",
+    "baseURL": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+    "defaultModel": "qwen3.8-omni-flash",
+    "retiredModels": ["qwen3.5-flash", "qwen3.8-omni-flash-realtime"],
+    "keyUrl": "https://bailian.console.aliyun.com/?apiKey=1#/api-key",
+    "note": "qwen3.8-omni-flash 有 100 万试用 tokens（90 天），到期后按量计费；支持识图。"
+  }
+]

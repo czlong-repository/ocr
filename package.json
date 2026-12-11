@@ -1,0 +1,35 @@
+{
+  "name": "shizi",
+  "productName": "拾字",
+  "version": "0.1.0",
+  "description": "截屏取字，原文与译文并排成页",
+  "author": "拾字",
+  "main": "electron/main.js",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on tcp:127.0.0.1:5180 && cross-env ELECTRON_START_URL=http://localhost:5180 electron .\"",
+    "build": "vite build",
+    "start": "npm run build && electron .",
+    "dist": "npm run dist:win",
+    "dist:win": "npm run build && electron-packager . 拾字 --platform=win32 --arch=x64 --out=release --overwrite --asar.unpackDir=node_modules/uiohook-napi --prune --icon=electron/assets/icon.ico --ignore=\"^/(src|release|\\.git|\\.screenshots|ui-prototypes\\.html|home-prototypes\\.html|icon-prototypes\\.html|ui-directions\\.html|vibe_images|\\.trae-html-share-packages|index\\.html|capture\\.html|vite\\.config\\.mjs|拾字-win32-x64\\.zip)\"",
+    "dist:mac": "npm run build && electron-packager . 拾字 --platform=darwin --arch=arm64,x64 --out=release --overwrite --asar.unpackDir=node_modules/uiohook-napi --prune --ignore=\"^/(src|release|\\.git|\\.screenshots|ui-prototypes\\.html|home-prototypes\\.html|icon-prototypes\\.html|ui-directions\\.html|vibe_images|\\.trae-html-share-packages|index\\.html|capture\\.html|vite\\.config\\.mjs|拾字-win32-x64\\.zip)\"",
+    "dist:linux": "npm run build && electron-packager . 拾字 --platform=linux --arch=x64,arm64 --out=release --overwrite --asar.unpackDir=node_modules/uiohook-napi --prune --icon=electron/assets/icon.png --ignore=\"^/(src|release|\\.git|\\.screenshots|ui-prototypes\\.html|home-prototypes\\.html|icon-prototypes\\.html|ui-directions\\.html|vibe_images|\\.trae-html-share-packages|index\\.html|capture\\.html|vite\\.config\\.mjs|拾字-win32-x64\\.zip)\""
+  },
+  "dependencies": {
+    "uiohook-napi": "^1.5.5",
+    "vue": "^3.5.12"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.3.6",
+    "@fontsource/fraunces": "^5.1.0",
+    "@fontsource/ibm-plex-mono": "^5.1.0",
+    "@fontsource/newsreader": "^5.1.0",
+    "@fontsource/sometype-mono": "^5.3.1",
+    "@vitejs/plugin-vue": "^5.1.4",
+    "concurrently": "^9.1.0",
+    "cross-env": "^7.0.3",
+    "electron": "32.3.3",
+    "vite": "^5.4.10",
+    "wait-on": "^8.0.1"
+  }
+}
