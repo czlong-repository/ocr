@@ -1,10 +1,18 @@
 <script setup>
-defineProps({
+import { computed } from 'vue'
+
+const props = defineProps({
   record: { type: Object, required: true },
   fromHistory: { type: Boolean, default: false }
 })
 
 defineEmits(['recapture', 'copy', 'settings', 'home', 'back'])
+
+// 纯目标语言内容不会被翻译，两栏内容会完全一致，给出说明免得看起来像没生效
+const sameAsOriginal = computed(() => {
+  const translation = String(props.record.translation || '').trim()
+  return Boolean(translation) && translation === String(props.record.original || '').trim()
+})
 </script>
 
 <template>
@@ -42,6 +50,7 @@ defineEmits(['recapture', 'copy', 'settings', 'home', 'back'])
         <div class="s-text">
           <template v-if="record.translation">
             <p>{{ record.translation }}</p>
+            <p v-if="sameAsOriginal" class="s-note">译文与原文一致：原文已经是目标语言。</p>
           </template>
           <template v-else>
             <p class="s-fail">× 翻译失败　{{ record.translationError || '这次没能生成译文，原文已保留。' }}</p>

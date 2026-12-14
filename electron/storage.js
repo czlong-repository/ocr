@@ -13,6 +13,7 @@ const MAX_HOLD_MS = 1200
 const DEFAULT_HOTKEY = 'Ctrl+Alt+O'
 const DEFAULT_TRIGGER_TYPE = 'mouse'
 const DEFAULT_TRIGGER_BUTTON = 'middle'
+const DEFAULT_AUTO_LAUNCH = true
 const TRIGGER_BUTTONS = ['middle', 'x1', 'x2']
 
 function normalizeHoldMs(value) {
@@ -102,6 +103,8 @@ function loadConfig() {
       ? stored.triggerButton
       : DEFAULT_TRIGGER_BUTTON,
     hotkey: typeof stored.hotkey === 'string' ? stored.hotkey.trim() : DEFAULT_HOTKEY,
+    // 老配置文件里没有这一项，按默认值当作开启
+    autoLaunch: stored.autoLaunch === undefined ? DEFAULT_AUTO_LAUNCH : Boolean(stored.autoLaunch),
     activeProvider: presetById(stored.activeProvider) ? stored.activeProvider : LEGACY_PROVIDER,
     providers: normalizeProviders(hasProviders ? stored.providers : {})
   }
@@ -173,6 +176,7 @@ function publicConfig() {
     triggerType: config.triggerType,
     triggerButton: config.triggerButton,
     hotkey: config.hotkey,
+    autoLaunch: config.autoLaunch,
     activeProvider: active.id,
     model: active.model,
     providers
@@ -186,7 +190,8 @@ function saveConfig({
   triggerButton,
   hotkey,
   activeProvider,
-  providers
+  providers,
+  autoLaunch
 } = {}) {
   const current = loadConfig()
   const incoming = Array.isArray(providers) ? providers : []
@@ -197,6 +202,7 @@ function saveConfig({
       triggerType === 'keyboard' ? 'keyboard' : triggerType === 'mouse' ? 'mouse' : current.triggerType,
     triggerButton: TRIGGER_BUTTONS.includes(triggerButton) ? triggerButton : current.triggerButton,
     hotkey: typeof hotkey === 'string' ? hotkey.trim() : current.hotkey,
+    autoLaunch: typeof autoLaunch === 'boolean' ? autoLaunch : current.autoLaunch,
     activeProvider: presetById(activeProvider) ? activeProvider : current.activeProvider,
     providers: {}
   }

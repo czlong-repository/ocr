@@ -90,6 +90,7 @@ let mockHoldMs = 500
 let mockTriggerType = 'mouse'
 let mockTriggerButton = 'middle'
 let mockHotkey = 'Ctrl+Alt+O'
+let mockAutoLaunch = true
 
 function mockProviderCopy() {
   return mockProviders.map((provider) => ({ ...provider }))
@@ -109,6 +110,7 @@ const mock = {
       triggerType: mockTriggerType,
       triggerButton: mockTriggerButton,
       hotkey: mockHotkey,
+      autoLaunch: mockAutoLaunch,
       activeProvider: active.id,
       model: active.model,
       providers: mockProviderCopy(),
@@ -151,6 +153,7 @@ const mock = {
       mockTriggerButton = payload.triggerButton
     }
     if (payload && typeof payload.hotkey === 'string') mockHotkey = payload.hotkey
+    if (payload && typeof payload.autoLaunch === 'boolean') mockAutoLaunch = payload.autoLaunch
     return {
       ok: true,
       config: {
@@ -160,6 +163,7 @@ const mock = {
         triggerType: mockTriggerType,
         triggerButton: mockTriggerButton,
         hotkey: mockHotkey,
+        autoLaunch: mockAutoLaunch,
         activeProvider: active.id,
         model: active.model,
         providers: mockProviderCopy()

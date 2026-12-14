@@ -16,6 +16,7 @@ const {
   shell
 } = require('electron')
 const path = require('node:path')
+const fs = require('node:fs')
 const storage = require('./storage')
 const {
   recognize,
@@ -37,8 +38,11 @@ const HIDE_DELAY = 100
 const TRIGGER_BUTTON_CODES = { middle: 3, x1: 4, x2: 5 }
 const ESC_KEY = 1
 const DEFAULT_HOLD_MS = 500
+// 开机自启时带上这个参数，启动后只留在托盘，不弹主窗口
+const HIDDEN_ARG = '--hidden'
 
 const devUrl = (process.env.ELECTRON_START_URL || '').replace(/\/$/, '')
+const launchHidden = process.argv.includes(HIDDEN_ARG)
 
 let mainWindow = null
 let captureWindow = null
@@ -54,6 +58,8 @@ let triggerType = 'mouse'
 let triggerButton = 'middle'
 let ocrInFlight = false
 let registeredHotkey = ''
+// 截图开始前主窗口是否在前台：决定取消截图后要不要把它叫回来
+let mainWasOnScreen = false
 
 function preloadPath() {
   return path.join(__dirname, 'preload.js')
@@ -76,6 +82,49 @@ function trayIcon() {
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function linuxAutostartFile() {
+  return path.join(app.getPath('home'), '.config', 'autostart', 'shizi.desktop')
+}
+
+// Linux 没有 setLoginItemSettings，按 freedesktop 规范写 ~/.config/autostart 下的 desktop 文件
+function writeLinuxAutostart(enabled) {
+  const file = linuxAutostartFile()
+  if (!enabled) {
+    fs.rmSync(file, { force: true })
+    return
+  }
+  const entry = [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=拾字',
+    `Exec="${process.execPath}" ${HIDDEN_ARG}`,
+    'Terminal=false',
+    'X-GNOME-Autostart-enabled=true',
+    ''
+  ].join('\n')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, entry, 'utf8')
+}
+
+function applyAutoLaunch(enabled) {
+  // 开发模式下 process.execPath 是 electron.exe，注册进开机项只会开机弹出空 Electron
+  if (!app.isPackaged) return
+  try {
+    if (process.platform === 'linux') {
+      writeLinuxAutostart(enabled)
+      return
+    }
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      openAsHidden: enabled && process.platform === 'darwin',
+      path: process.execPath,
+      args: [HIDDEN_ARG]
+    })
+  } catch (err) {
+    console.error('[autostart] 开机启动设置失败', err)
+  }
 }
 
 function send(channel, payload) {
@@ -135,7 +184,8 @@ function createMainWindow() {
   }
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow.show()
+    // 开机自启只驻留托盘，等用户主动唤起
+    if (!launchHidden) mainWindow.show()
   })
 
   mainWindow.on('close', (event) => {
@@ -195,7 +245,9 @@ function hideCaptureWindow() {
 function cancelCapture() {
   pendingShot = null
   hideCaptureWindow()
-  showMain()
+  // 截图前主窗口就在托盘里时，取消后保持隐形，不要把前台抢回来
+  if (mainWasOnScreen) showMain()
+  mainWasOnScreen = false
 }
 
 // 遮罩窗口只创建一次并常驻内存，截图时只需换图并显示，省掉创建窗口 + 加载页面的耗时
@@ -234,7 +286,8 @@ function createCaptureWindow(bounds) {
     captureWindowReady = false
     if (pendingShot) {
       pendingShot = null
-      showMain()
+      if (mainWasOnScreen) showMain()
+      mainWasOnScreen = false
     }
   })
 
@@ -320,7 +373,13 @@ async function startCapture() {
       height: Math.round(display.size.height * display.scaleFactor)
     }
 
-    if (mainWindow && mainWindow.isVisible()) mainWindow.hide()
+    if (mainWindow && mainWindow.isVisible()) {
+      // 最小化也算不在前台，取消截图时不该顺带还原窗口
+      mainWasOnScreen = !mainWindow.isMinimized()
+      mainWindow.hide()
+    } else {
+      mainWasOnScreen = false
+    }
     await delay(HIDE_DELAY)
 
     const sources = await desktopCapturer.getSources({
@@ -768,6 +827,8 @@ function registerIpc() {
           ? payload.triggerButton
           : triggerButton
       const nextHotkey = payload && typeof payload.hotkey === 'string' ? payload.hotkey.trim() : undefined
+      const nextAutoLaunch =
+        payload && typeof payload.autoLaunch === 'boolean' ? payload.autoLaunch : undefined
       const previousHotkey = registeredHotkey
       const previousType = triggerType
 
@@ -786,7 +847,8 @@ function registerIpc() {
           triggerButton: nextTriggerButton,
           hotkey: nextHotkey,
           activeProvider: payload && payload.activeProvider,
-          providers: payload && payload.providers
+          providers: payload && payload.providers,
+          autoLaunch: nextAutoLaunch
         })
       } catch (err) {
         if (hotkeyChanged) applyHotkey(previousHotkey, previousType)
@@ -796,6 +858,7 @@ function registerIpc() {
       triggerType = config.triggerType
       triggerButton = config.triggerButton
       holdThreshold = config.holdMs || DEFAULT_HOLD_MS
+      if (nextAutoLaunch !== undefined) applyAutoLaunch(config.autoLaunch)
       return { ok: true, config }
     } catch (err) {
       console.error('[settings] 保存失败', err)
@@ -865,6 +928,12 @@ if (!hasLock) {
     triggerButton = ['middle', 'x1', 'x2'].includes(saved.triggerButton) ? saved.triggerButton : 'middle'
     applyHotkey(saved.hotkey, triggerType)
     setupMouseHook()
+    // 每次启动按配置对齐系统开机项：程序被移动/重装后路径也能更新
+    applyAutoLaunch(saved.autoLaunch)
+    if (launchHidden) {
+      trayHintShown = true
+      notifyTrayHint()
+    }
   }).catch((err) => {
     console.error('[app] 启动失败', err)
     dialog.showErrorBox('拾字启动失败', String(err && err.message ? err.message : err))

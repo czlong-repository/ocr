@@ -34,12 +34,40 @@ function dominantLang(text) {
   return cjk >= latin * 0.5 ? 'zh' : 'en'
 }
 
+// 混排文本里，模型常顺手改写已是目标语言的行（加「的」、换缩进）。
+// 行数一致时按行还原：不含外文的行整行取原文；外文骨架没变的行（说明没真翻）也取原文。
+function restoreTargetLines(original, translated, target) {
+  const source = String(original || '').split('\n')
+  const result = String(translated || '').split('\n')
+  if (source.length !== result.length) return translated
+
+  const foreign = target === 'zh' ? /[A-Za-z]{2,}/ : /[\u4e00-\u9fff]/
+  const stripTarget =
+    target === 'zh'
+      ? /[\u4e00-\u9fff\u3000-\u303f\uff01-\uff60]/g
+      : /[A-Za-z]/g
+  const skeleton = (line) => line.replace(stripTarget, '').replace(/\s+/g, '')
+  const squash = (line) => line.replace(/\s+/g, '')
+
+  return result
+    .map((line, index) => {
+      const origin = source[index]
+      if (!foreign.test(origin)) return origin
+      if (squash(line) === squash(origin)) return origin
+      // 原文和目标语言之外的内容一字未动，说明这行并没有真正翻译，保留原文
+      if (skeleton(line) === skeleton(origin)) return origin
+      return line
+    })
+    .join('\n')
+}
+
 // 原文本身已经是目标语言时，译文必须原样保留。
 // 提示词已经这样要求，但个别模型仍会翻成另一种语言，这里再做一次确定性兜底。
 function alignTranslation(original, translation, targetLang) {
   const target = targetLang === 'en' ? 'en' : 'zh'
-  if (dominantLang(original) !== target) return translation
-  if (dominantLang(translation) === target) return translation
+  const restored = restoreTargetLines(original, translation, target)
+  if (dominantLang(original) !== target) return restored
+  if (dominantLang(restored) === target) return restored
   return original
 }
 
@@ -56,7 +84,8 @@ function buildPrompt(targetLang) {
   return [
     '你是一名严谨的 OCR 与翻译引擎。',
     '第一步：逐字识别图片中的全部可见文字，保持原始阅读顺序和段落换行，不要增删内容，不要描述画面。',
-    `第二步：把识别结果翻译为${target}；如果识别结果本身已经是${target}，原样保留，不要翻译成其他语言。`,
+    `第二步：把识别结果翻译为${target}。遇到混合语言时只翻译不是${target}的片段，已经是${target}的字句必须逐字保留，不改写、不润色、不调整顺序，也不合并或拆分行。`,
+    '第三步：代码、变量名、命令、URL、数字和标点保持原样；不增删内容，不添加任何解释或总结。',
     '只输出一个 JSON 对象，不要输出 Markdown 代码块或任何解释：',
     '{"original":"原文","translation":"译文","source_lang":"原文语言代码，如 en、zh、ja"}'
   ].join('\n')
@@ -434,7 +463,7 @@ async function translateText({ providerId, baseURL, providerName, apiKey, target
   const messages = [
     {
       role: 'user',
-      content: `请把下面的文本翻译成${target}，只输出译文，不要解释，不要保留原文。如果原文已经是${target}，原样输出，不要翻译成其他语言。\n\n${text}`
+      content: `请把下面的文本翻译成${target}。要求：1) 逐行输出，行数、顺序与原文完全一致，不得增删行；2) 已经是${target}的行必须逐字保留，不改写、不润色；3) 代码、变量名、URL、数字、标点保持原样；4) 只输出结果，不要解释。\n\n${text}`
     }
   ]
   const translated = await requestText({ providerId, baseURL, providerName, apiKey, model, messages })

@@ -16,6 +16,7 @@ const holdMs = ref(500)
 const triggerType = ref('mouse')
 const triggerButton = ref('middle')
 const hotkey = ref('Ctrl+Alt+O')
+const autoLaunch = ref(true)
 const retryLeft = ref(0)
 const activeProvider = ref('zhipu')
 const providers = ref([])
@@ -135,6 +136,7 @@ async function bootstrap() {
       ? state.triggerButton
       : 'middle'
     hotkey.value = typeof state.hotkey === 'string' ? state.hotkey : 'Ctrl+Alt+O'
+    autoLaunch.value = state.autoLaunch !== false
     activeProvider.value = state.activeProvider || 'zhipu'
     providers.value = Array.isArray(state.providers) ? state.providers : []
     history.value = Array.isArray(state.history) ? state.history : []
@@ -293,6 +295,7 @@ function handleSaved(config) {
       triggerButton.value = config.triggerButton
     }
     if (typeof config.hotkey === 'string') hotkey.value = config.hotkey
+    if (typeof config.autoLaunch === 'boolean') autoLaunch.value = config.autoLaunch
     activeProvider.value = config.activeProvider || activeProvider.value
     if (Array.isArray(config.providers)) providers.value = config.providers
   }
@@ -503,6 +506,7 @@ onUnmounted(() => {
             :trigger-type="triggerType"
             :trigger-button="triggerButton"
             :hotkey="hotkey"
+            :auto-launch="autoLaunch"
             :active-provider="activeProvider"
             :providers="providers"
             @close="goHome"

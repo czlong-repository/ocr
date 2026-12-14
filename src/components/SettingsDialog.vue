@@ -8,6 +8,7 @@ const props = defineProps({
   triggerType: { type: String, default: 'mouse' },
   triggerButton: { type: String, default: 'middle' },
   hotkey: { type: String, default: 'Ctrl+Alt+O' },
+  autoLaunch: { type: Boolean, default: true },
   activeProvider: { type: String, default: 'zhipu' },
   providers: { type: Array, default: () => [] }
 })
@@ -52,6 +53,7 @@ const form = reactive({
   triggerType: 'mouse',
   triggerButton: 'middle',
   hotkey: '',
+  autoLaunch: true,
   keys: {},
   appIds: {},
   secrets: {},
@@ -132,6 +134,7 @@ function initForm() {
   form.triggerType = props.triggerType === 'keyboard' ? 'keyboard' : 'mouse'
   form.triggerButton = ['middle', 'x1', 'x2'].includes(props.triggerButton) ? props.triggerButton : 'middle'
   form.hotkey = typeof props.hotkey === 'string' ? props.hotkey : ''
+  form.autoLaunch = props.autoLaunch !== false
   form.keys = {}
   form.appIds = {}
   form.secrets = {}
@@ -292,6 +295,7 @@ async function submit() {
       triggerType: form.triggerType,
       triggerButton: form.triggerButton,
       hotkey: form.hotkey,
+      autoLaunch: form.autoLaunch,
       activeProvider: form.activeProvider,
       providers: props.providers.map((provider) => ({
         id: provider.id,
@@ -518,6 +522,31 @@ async function submit() {
           </div>
         </div>
       </template>
+      </div>
+
+      <div class="s-group">
+        <div class="s-row">
+          <span>开机启动</span>
+          <div>
+            <div class="s-seg">
+              <button
+                type="button"
+                :class="{ 'is-on': form.autoLaunch }"
+                @click="form.autoLaunch = true"
+              >
+                开启
+              </button>
+              <button
+                type="button"
+                :class="{ 'is-on': !form.autoLaunch }"
+                @click="form.autoLaunch = false"
+              >
+                关闭
+              </button>
+            </div>
+            <p class="s-note">开机后在托盘静默启动，不弹出主窗口。</p>
+          </div>
+        </div>
       </div>
     </div>
 
