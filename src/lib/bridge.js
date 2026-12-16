@@ -186,6 +186,19 @@ const mock = {
     if (historyHandler) historyHandler(mockHistory.slice())
   },
 
+  async translatePlain(payload) {
+    const text = String((payload && payload.text) || '').trim()
+    if (!text) return { ok: false, code: 'EMPTY', message: '请先输入要翻译的内容。' }
+    const targetLang = /[\u4e00-\u9fff]/.test(text) ? 'en' : 'zh'
+    await wait(600)
+    return {
+      ok: true,
+      sourceLang: targetLang === 'en' ? 'zh' : 'en',
+      targetLang,
+      translation: targetLang === 'en' ? `[mock] ${text} (translated to English)` : `[mock] ${text}（已译为简体中文）`
+    }
+  },
+
   async copyText(text) {
     try {
       await navigator.clipboard.writeText(String(text == null ? '' : text))
@@ -213,5 +226,6 @@ export const api = native || {
   minimize: () => {},
   toggleMaximize: async () => false,
   closeWindow: () => {},
+  hideToTray: () => {},
   ...mock
 }

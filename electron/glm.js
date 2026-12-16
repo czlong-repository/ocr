@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto')
 const https = require('node:https')
+const PROVIDER_PRESETS = require('../shared/providers.json')
 
 const DEFAULT_API_URL = 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
 const REQUEST_TIMEOUT = 60000
@@ -23,6 +24,12 @@ const XFYUN_MT_CHUNK_BYTES = 700
 const LANGUAGE_LABEL = {
   zh: '简体中文',
   en: 'English'
+}
+
+// 纯文本翻译用各服务商预设里的 textModel，没配就退回默认模型
+function textModelFor(providerId) {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === providerId)
+  return (preset && (preset.textModel || preset.defaultModel)) || TRANSLATE_MODEL
 }
 
 // 判断一段文字以哪种语言为主：汉字数量与拉丁字母数量比较
@@ -346,6 +353,8 @@ async function recognize({
 
 async function requestText({ providerId, baseURL, providerName, apiKey, model, messages, maxAttempts = 3 }) {
   let lastError = null
+  // 翻译同样要关掉思考模式，否则 qwen3 / glm-4.5v 会先吐一大段思考再给译文
+  const fastMode = fastModeOptions(providerId, model) || {}
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
@@ -355,7 +364,7 @@ async function requestText({ providerId, baseURL, providerName, apiKey, model, m
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ model, temperature: 0, messages }),
+        body: JSON.stringify({ model, temperature: 0, messages, ...fastMode }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT)
       })
 
@@ -771,10 +780,45 @@ async function translateXfyun({ appId, apiKey, apiSecret, targetLang, text }) {
   return parts.join('\n')
 }
 
+// 纯文本翻译：中文翻成英文，其它语言翻成中文，方向由输入自动决定
+async function translatePlain({
+  providerId,
+  baseURL,
+  providerName,
+  apiKey,
+  appId,
+  apiSecret,
+  text,
+  model
+}) {
+  const raw = String(text || '').trim()
+  if (!raw) throw new OcrError('EMPTY', '请先输入要翻译的内容。')
+
+  const targetLang = /[\u4e00-\u9fff]/.test(raw) ? 'en' : 'zh'
+  const sourceLang = targetLang === 'en' ? 'zh' : 'en'
+
+  if (providerId === 'xfyun') {
+    const translation = await translateXfyun({ appId, apiKey, apiSecret, targetLang, text: raw })
+    return { sourceLang, targetLang, translation }
+  }
+
+  const translation = await translateText({
+    providerId,
+    baseURL,
+    providerName,
+    apiKey,
+    targetLang,
+    text: raw,
+    model: model || textModelFor(providerId)
+  })
+  return { sourceLang, targetLang, translation }
+}
+
 module.exports = {
   recognize,
   recognizeOcr,
   translateText,
+  translatePlain,
   recognizeXfyun,
   translateXfyun,
   OcrError,

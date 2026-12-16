@@ -13,9 +13,11 @@ contextBridge.exposeInMainWorld('shizi', {
   minimize: () => ipcRenderer.send('win:minimize'),
   toggleMaximize: () => ipcRenderer.invoke('win:toggle-maximize'),
   closeWindow: () => ipcRenderer.send('win:close'),
+  hideToTray: () => ipcRenderer.send('win:hide-to-tray'),
   startCapture: () => ipcRenderer.send('capture:start'),
   getState: () => ipcRenderer.invoke('app:get-state'),
   saveSettings: (payload) => ipcRenderer.invoke('settings:save', payload),
+  translatePlain: (payload) => ipcRenderer.invoke('text:translate', payload),
   clearHistory: () => ipcRenderer.invoke('history:clear'),
   copyText: (text) => {
     clipboard.writeText(String(text == null ? '' : text))
