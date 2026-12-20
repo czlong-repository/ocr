@@ -961,26 +961,6 @@ em {
   color: rgba(244, 241, 233, 0.72);
 }
 
-.s-select {
-  display: block;
-  width: 100%;
-  height: 26px;
-  border: 0;
-  border-bottom: 1px dashed var(--ink2);
-  border-radius: 0;
-  background: transparent;
-  padding: 0 2px;
-  font-family: var(--mono);
-  font-size: 13px;
-  color: var(--ink);
-  outline: none;
-  cursor: pointer;
-}
-
-.s-select:focus {
-  border-bottom: 1px solid var(--blue);
-}
-
 .s-in {
   display: block;
   width: 100%;

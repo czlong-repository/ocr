@@ -639,7 +639,9 @@ async function handleCrop(rect) {
 
   const fallbackModel =
     config.providerId === 'zhipu' && config.model === 'glm-4.6v-flash' ? 'glm-4v-flash' : ''
-  const twoStep = config.providerId === 'siliconflow' && OCR_ONLY_MODELS.has(config.model)
+  const twoStep =
+    config.providerId === 'siliconflow' &&
+    (OCR_ONLY_MODELS.has(config.model) || /ocr/i.test(config.model))
 
   send('ocr:event', {
     type: 'working',

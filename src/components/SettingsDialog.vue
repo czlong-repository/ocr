@@ -23,24 +23,18 @@ const BUTTONS = [
 ]
 const BUTTON_LABELS = { middle: '鼠标中键', x1: '鼠标侧键（后退）', x2: '鼠标侧键（前进）' }
 
-// 模型：select = 固定清单逐行单选；input = 预设 + 可手填；none = 不显示模型项
+// 模型：input = 可手填模型 ID；none = 不显示模型项
 const MODEL_FIELDS = {
   dashscope: {
-    kind: 'select',
-    options: [['qwen3.8-omni-flash', '可识图']],
-    hint: '有 100 万试用 tokens（90 天），到期后按量计费。'
+    kind: 'input',
+    hint: '填写百炼模型 ID，例如 qwen3.8-omni-flash（需支持识图）；额度以百炼控制台为准。'
   },
   siliconflow: {
-    kind: 'select',
-    options: [
-      ['deepseek-ai/DeepSeek-OCR', '免费 OCR'],
-      ['PaddlePaddle/PaddleOCR-VL-1.5', '免费 OCR']
-    ],
-    hint: '先识别文字，再用 Hunyuan-MT 翻译。'
+    kind: 'input',
+    hint: '填写硅基流动模型 ID，如 deepseek-ai/DeepSeek-OCR、PaddlePaddle/PaddleOCR-VL-1.5（先识别再用 Hunyuan-MT 翻译）。'
   },
   zhipu: {
     kind: 'input',
-    extra: [['glm-4v-flash', '失败回退']],
     hint: '默认 glm-4.6v-flash；失败自动改用 glm-4v-flash，Key 共用。'
   },
   xfyun: { kind: 'none' }
@@ -89,18 +83,6 @@ const isXfyun = computed(() => form.activeProvider === 'xfyun')
 const keyLinkLabel = computed(() => (isXfyun.value ? '打开控制台' : '获取 Key'))
 
 const field = computed(() => MODEL_FIELDS[current.value.id] || { kind: 'input', hint: '' })
-
-const modelOptions = computed(() => {
-  if (field.value.kind !== 'select') return []
-  const value = (form.models[current.value.id] || '').trim()
-  const rows = (field.value.options || []).map(([id, tag]) => ({
-    value: id,
-    label: tag ? `${id}（${tag}）` : id
-  }))
-  // 之前保存过、但不在清单里的模型，原样保留一行，避免下拉显示为空
-  if (value && !rows.some((row) => row.value === value)) rows.push({ value, label: value })
-  return rows
-})
 
 function isReady(provider) {
   if (provider.id === 'xfyun') {
@@ -408,17 +390,7 @@ async function submit() {
       <div v-if="field.kind !== 'none'" class="s-row">
         <span>模型</span>
         <div>
-          <select
-            v-if="field.kind === 'select'"
-            v-model="form.models[form.activeProvider]"
-            class="s-select"
-          >
-            <option v-for="option in modelOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
           <input
-            v-else
             v-model="form.models[form.activeProvider]"
             class="s-in"
             type="text"

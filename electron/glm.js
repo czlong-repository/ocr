@@ -93,14 +93,22 @@ function buildPrompt(targetLang) {
 
 // 关闭“思考过程”，只让它直接输出结果，响应通常能从数秒降到 1~2 秒
 function fastModeOptions(providerId, model) {
-  const name = String(model || '')
+  const name = String(model || '').trim()
   if (providerId === 'zhipu' && /^glm-4\.[5-9]v/i.test(name)) {
     return { thinking: { type: 'disabled' } }
   }
-  if (providerId === 'dashscope' && /qwen3/i.test(name)) {
-    return { enable_thinking: false }
+  if (providerId === 'dashscope') {
+    if (/^qwen3/i.test(name)) return { enable_thinking: false }
+    // 百炼托管的 Kimi K3 / K2.6 默认开启思考，可显式关闭
+    if (/^kimi-(k3|k2\.6)/i.test(name)) return { enable_thinking: false }
   }
-  return null
+  return {}
+}
+
+// 这些模型的采样参数是固定值，传 temperature: 0 会被平台拒绝
+function usesFixedTemperature(providerId, model) {
+  const name = String(model || '').trim()
+  return providerId === 'dashscope' && /^kimi(?:\/kimi)?-/i.test(name)
 }
 
 function sleep(ms) {
@@ -213,11 +221,10 @@ async function recognize({
     ]
     const payload = {
       model,
-      temperature: 0,
       messages: [{ role: 'user', content }]
     }
-    const fastMode = fastModeOptions(providerId, model)
-    if (fastMode) Object.assign(payload, fastMode)
+    if (!usesFixedTemperature(providerId, model)) payload.temperature = 0
+    Object.assign(payload, fastModeOptions(providerId, model))
     return payload
   }
 

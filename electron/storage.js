@@ -63,11 +63,7 @@ function normalizeProviders(stored) {
   const providers = {}
   for (const preset of PRESETS) {
     const entry = source[preset.id] && typeof source[preset.id] === 'object' ? source[preset.id] : {}
-    let model = typeof entry.model === 'string' && entry.model.trim() ? entry.model.trim() : preset.defaultModel
-    // 已下线或不再提供的模型，自动换回当前默认模型
-    if (Array.isArray(preset.retiredModels) && preset.retiredModels.includes(model)) {
-      model = preset.defaultModel
-    }
+    const model = typeof entry.model === 'string' && entry.model.trim() ? entry.model.trim() : preset.defaultModel
     providers[preset.id] = { model }
     if (entry.apiKeyEnc) {
       providers[preset.id].apiKeyEnc = entry.apiKeyEnc
