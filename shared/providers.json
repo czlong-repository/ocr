@@ -12,6 +12,7 @@
     "name": "硅基流动",
     "baseURL": "https://api.siliconflow.cn/v1/chat/completions",
     "defaultModel": "deepseek-ai/DeepSeek-OCR",
+    "textModel": "tencent/Hunyuan-MT-7B",
     "keyUrl": "https://cloud.siliconflow.cn/account/ak",
     "note": "DeepSeek-OCR / PaddleOCR-VL 免费，自动用 Hunyuan-MT 翻译；也可填写其他视觉模型 ID。"
   },
@@ -20,6 +21,7 @@
     "name": "智谱",
     "baseURL": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
     "defaultModel": "glm-4.6v-flash",
+    "textModel": "glm-4.6v-flash",
     "keyUrl": "https://bigmodel.cn/apikey/platform",
     "note": "glm-4.6v-flash 免费，128K 上下文。"
   },
@@ -28,6 +30,7 @@
     "name": "通义百炼",
     "baseURL": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
     "defaultModel": "qwen3.8-omni-flash",
+    "textModel": "qwen3.8-omni-flash",
     "keyUrl": "https://bailian.console.aliyun.com/?apiKey=1#/api-key",
     "note": "qwen3.8-omni-flash 有 100 万试用 tokens（90 天），到期后按量计费；支持识图。"
   }

@@ -31,6 +31,16 @@ const clearArmed = ref(false)
 // 结果页是否由历史记录进入；只有这种情况才显示「返回历史」
 const resultFromHistory = ref(false)
 
+// 文字翻译：不经过截图，按输入内容自动决定方向
+const plainInput = ref('')
+const plainOutput = ref('')
+const plainBusy = ref(false)
+const plainError = ref('')
+const plainDirection = computed(() => {
+  if (!plainInput.value.trim()) return '中文译成英文，英文译成中文'
+  return /[\u4e00-\u9fff]/.test(plainInput.value) ? '中文 → English' : 'English → 简体中文'
+})
+
 let toastTimer = null
 let retryTimer = null
 let armTimer = null
@@ -115,6 +125,51 @@ function goHome() {
   errorCode.value = ''
   resultFromHistory.value = false
   view.value = 'idle'
+}
+
+function openTranslate() {
+  plainError.value = ''
+  view.value = 'text'
+}
+
+function resetPlainResult() {
+  plainError.value = ''
+}
+
+async function runTranslate() {
+  if (plainBusy.value) return
+  const text = plainInput.value.trim()
+  if (!text) {
+    plainError.value = '请先输入要翻译的内容。'
+    return
+  }
+  plainBusy.value = true
+  plainError.value = ''
+  try {
+    const res = await api.translatePlain({ text })
+    if (!res || !res.ok) {
+      plainError.value = (res && res.message) || '翻译失败，请稍后重试。'
+      return
+    }
+    plainOutput.value = res.translation || ''
+  } catch (err) {
+    plainError.value = (err && err.message) || '翻译失败，请稍后重试。'
+  } finally {
+    plainBusy.value = false
+  }
+}
+
+function copyPlain() {
+  if (!plainOutput.value) return
+  api.copyText(plainOutput.value)
+  showToast('已复制译文')
+}
+
+// 回车直接翻译，Shift + 回车换行；输入法选词时的回车不算
+function onPlainEnter(event) {
+  if (event.isComposing || event.shiftKey) return
+  event.preventDefault()
+  runTranslate()
 }
 
 function showToast(message) {
@@ -231,6 +286,18 @@ function closeWindow() {
   }
 }
 
+// 只有本窗口拿到焦点时浏览器才会派发 keydown，天然满足「焦点在本程序」才收起
+function onWindowKeydown(event) {
+  if (event.key !== 'Escape' || event.isComposing) return
+  // 设置页录制快捷键时 Esc 用来结束录制，已被上游 preventDefault，交给它处理
+  if (event.defaultPrevented) return
+  try {
+    api.hideToTray()
+  } catch (err) {
+    console.error('[app] 隐藏到托盘失败', err)
+  }
+}
+
 function openSettings() {
   disarmClear()
   view.value = 'settings'
@@ -309,9 +376,11 @@ onMounted(() => {
   offHistory = api.onHistory((list) => {
     if (Array.isArray(list)) history.value = list
   })
+  window.addEventListener('keydown', onWindowKeydown)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', onWindowKeydown)
   if (offOcr) offOcr()
   if (offHistory) offHistory()
   clearTimeout(toastTimer)
@@ -410,6 +479,7 @@ onUnmounted(() => {
 
             <div class="s-acts">
               <button class="s-btn" type="button" @click="startCapture">截屏</button>
+              <button class="s-link" type="button" @click="openTranslate">文字翻译</button>
               <button class="s-link" type="button" @click="openSettings">设置</button>
               <button v-if="!hasKey" class="s-link" type="button" @click="openSettings">去填写</button>
             </div>
@@ -424,6 +494,32 @@ onUnmounted(() => {
             @all="openHistory"
           />
         </div>
+
+        <section v-else-if="view === 'text'" key="text" class="s-left s-plain">
+          <p class="s-big">文字翻译</p>
+          <p class="s-note">{{ plainDirection }} · 回车翻译，Shift + 回车换行</p>
+
+          <textarea
+            v-model="plainInput"
+            class="s-plain__input"
+            rows="6"
+            spellcheck="false"
+            placeholder="粘贴或输入要翻译的文字"
+            @input="resetPlainResult"
+            @keydown.enter="onPlainEnter"
+          ></textarea>
+
+          <div class="s-acts">
+            <button class="s-btn" type="button" :disabled="plainBusy" @click="runTranslate">
+              {{ plainBusy ? '翻译中…' : '翻译' }}
+            </button>
+            <button v-if="plainOutput" class="s-link" type="button" @click="copyPlain">复制译文</button>
+            <button class="s-link" type="button" @click="goHome">返回</button>
+          </div>
+
+          <p v-if="plainError" class="s-plain__warn">{{ plainError }}</p>
+          <div v-if="plainOutput" class="s-plain__out">{{ plainOutput }}</div>
+        </section>
 
         <section v-else-if="view === 'loading'" key="loading" class="s-left">
           <div class="s-print">

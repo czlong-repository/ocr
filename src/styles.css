@@ -315,6 +315,51 @@ em {
   margin-top: 2px;
 }
 
+/* 文字翻译：不经过截图，输入什么就翻什么 */
+.s-plain {
+  gap: 10px;
+  min-height: 0;
+  padding-bottom: 20px;
+  overflow: hidden;
+}
+
+.s-plain__input {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 118px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, rgba(0, 0, 0, 0.14));
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.5);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.7;
+  resize: vertical;
+}
+
+.s-plain__input:focus {
+  outline: none;
+  border-color: var(--ink3);
+}
+
+.s-plain__warn {
+  color: var(--red);
+}
+
+.s-plain__out {
+  flex: 1 1 auto;
+  min-height: 88px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, rgba(0, 0, 0, 0.14));
+  border-left: 2px solid var(--verm, #a33);
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.4);
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.75;
+  overflow-y: auto;
+}
+
 .s-acts.s-bottom {
   margin-top: auto;
 }

@@ -22,6 +22,7 @@ const {
   recognize,
   recognizeOcr,
   translateText,
+  translatePlain,
   recognizeXfyun,
   translateXfyun,
   OCR_ONLY_MODELS,
@@ -138,6 +139,21 @@ function showMain() {
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.focus()
+}
+
+// 仅隐藏窗口、保留托盘图标；没有托盘时退回普通最小化，避免窗口再也找不回来
+function hideToTray() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (!tray) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.minimize()
+    return
+  }
+  mainWindow.hide()
+  if (!trayHintShown) {
+    trayHintShown = true
+    notifyTrayHint()
+  }
 }
 
 function notifyTrayHint() {
@@ -816,10 +832,41 @@ function registerIpc() {
     if (mainWindow) mainWindow.close()
   })
 
+  ipcMain.on('win:hide-to-tray', () => {
+    hideToTray()
+  })
+
   ipcMain.handle('app:get-state', () => ({
     ...storage.publicConfig(),
     history: storage.loadHistory()
   }))
+
+  ipcMain.handle('text:translate', async (_event, payload) => {
+    const config = storage.runtimeConfig()
+    const text = String((payload && payload.text) || '').trim()
+    if (!text) return { ok: false, code: 'EMPTY', message: '请先输入要翻译的内容。' }
+    if (config.providerId === 'xfyun') {
+      if (!config.appId || !config.apiKey || !config.apiSecret) {
+        return { ok: false, code: 'NO_KEY', message: '还没填 API Key，翻译需要先在设置里配置服务商。' }
+      }
+    } else if (!config.apiKey) {
+      return { ok: false, code: 'NO_KEY', message: '还没填 API Key，翻译需要先在设置里配置服务商。' }
+    }
+    try {
+      const result = await translatePlain({
+        providerId: config.providerId,
+        baseURL: config.baseURL,
+        providerName: config.providerName,
+        apiKey: config.apiKey,
+        appId: config.appId,
+        apiSecret: config.apiSecret,
+        text
+      })
+      return { ok: true, ...result }
+    } catch (err) {
+      return { ok: false, code: err.code || 'REQUEST', message: err.message || '翻译失败，请稍后重试。' }
+    }
+  })
 
   ipcMain.handle('settings:save', (_event, payload) => {
     try {
