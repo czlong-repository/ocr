@@ -159,10 +159,15 @@ async function runTranslate() {
   }
 }
 
-function copyPlain() {
+async function copyPlain() {
   if (!plainOutput.value) return
-  api.copyText(plainOutput.value)
-  showToast('已复制译文')
+  try {
+    await api.copyText(plainOutput.value)
+    showToast('已复制译文')
+  } catch (err) {
+    console.error('[app] 复制失败', err)
+    showToast('复制失败')
+  }
 }
 
 // 回车直接翻译，Shift + 回车换行；输入法选词时的回车不算

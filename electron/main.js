@@ -4,6 +4,7 @@ const {
   app,
   BrowserWindow,
   ipcMain,
+  clipboard,
   globalShortcut,
   Tray,
   Menu,
@@ -840,6 +841,12 @@ function registerIpc() {
     ...storage.publicConfig(),
     history: storage.loadHistory()
   }))
+
+  // 剪贴板只能在主进程访问：沙箱化的 preload 里没有 clipboard 模块
+  ipcMain.handle('clipboard:write', (_event, text) => {
+    clipboard.writeText(String(text == null ? '' : text))
+    return true
+  })
 
   ipcMain.handle('text:translate', async (_event, payload) => {
     const config = storage.runtimeConfig()

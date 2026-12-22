@@ -1,6 +1,6 @@
 'use strict'
 
-const { contextBridge, ipcRenderer, clipboard } = require('electron')
+const { contextBridge, ipcRenderer } = require('electron')
 
 function subscribe(channel, handler) {
   const listener = (_event, payload) => handler(payload)
@@ -19,10 +19,7 @@ contextBridge.exposeInMainWorld('shizi', {
   saveSettings: (payload) => ipcRenderer.invoke('settings:save', payload),
   translatePlain: (payload) => ipcRenderer.invoke('text:translate', payload),
   clearHistory: () => ipcRenderer.invoke('history:clear'),
-  copyText: (text) => {
-    clipboard.writeText(String(text == null ? '' : text))
-    return true
-  },
+  copyText: (text) => ipcRenderer.invoke('clipboard:write', text),
   onOcr: (handler) => subscribe('ocr:event', handler),
   onHistory: (handler) => subscribe('history:changed', handler),
   onCaptureInit: (handler) => subscribe('capture:init', handler),
