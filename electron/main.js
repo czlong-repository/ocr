@@ -867,6 +867,7 @@ function registerIpc() {
         apiKey: config.apiKey,
         appId: config.appId,
         apiSecret: config.apiSecret,
+        model: config.model,
         text
       })
       return { ok: true, ...result }

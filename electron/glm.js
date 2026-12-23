@@ -32,6 +32,16 @@ function textModelFor(providerId) {
   return (preset && (preset.textModel || preset.defaultModel)) || TRANSLATE_MODEL
 }
 
+// 文字翻译优先使用设置里填写的模型；只有硅基流动的专用 OCR 模型才需要换成翻译模型
+function translationModelFor(providerId, model) {
+  const name = String(model || '').trim()
+  if (!name) return textModelFor(providerId)
+  if (providerId === 'siliconflow' && (OCR_ONLY_MODELS.has(name) || /ocr/i.test(name))) {
+    return textModelFor(providerId)
+  }
+  return name
+}
+
 // 判断一段文字以哪种语言为主：汉字数量与拉丁字母数量比较
 function dominantLang(text) {
   const value = String(text || '')
@@ -78,6 +88,77 @@ function alignTranslation(original, translation, targetLang) {
   return original
 }
 
+// 按 \n 拆行，保留中间的空行，去掉末尾多余的空行
+function toLines(text) {
+  const value = String(text == null ? '' : text).replace(/\r\n?/g, '\n')
+  const trimmed = value.replace(/\n+$/, '')
+  return trimmed ? trimmed.split('\n') : []
+}
+
+function lineCount(text) {
+  return toLines(text).length
+}
+
+function stripCodeFence(raw) {
+  return String(raw || '')
+    .replace(/```(?:json)?/gi, '')
+    .replace(/```/g, '')
+    .trim()
+}
+
+// 解析逐行翻译结果：优先 JSON 字符串数组，其次接受行数正好对上的纯文本
+function parseTranslatedLines(raw, expected) {
+  const cleaned = stripCodeFence(raw)
+  if (!cleaned) return null
+
+  const asArray = (value) => {
+    if (!Array.isArray(value) || value.length !== expected) return null
+    if (!value.every((item) => typeof item === 'string')) return null
+    return value.map((item) => item.replace(/\r\n?/g, '\n'))
+  }
+
+  try {
+    const parsed = JSON.parse(cleaned)
+    const direct = asArray(parsed)
+    if (direct) return direct
+    if (parsed && typeof parsed === 'object') {
+      for (const key of ['lines', 'translations', 'translation']) {
+        const hit = asArray(parsed[key])
+        if (hit) return hit
+      }
+    }
+  } catch (err) {
+    // 不是完整 JSON，继续尝试从文本里截取数组或按行拆分
+  }
+
+  const match = cleaned.match(/\[[\s\S]*\]/)
+  if (match) {
+    try {
+      const hit = asArray(JSON.parse(match[0]))
+      if (hit) return hit
+    } catch (err) {
+      // 忽略，继续按纯文本处理
+    }
+  }
+
+  const plain = cleaned.replace(/\n+$/, '').split('\n')
+  if (plain.length === expected) return plain
+  return null
+}
+
+function buildLinePrompt(lines, target) {
+  return [
+    `请把下面的文本翻译成${target}。原文共 ${lines.length} 行，必须逐行翻译，严格保持行数、顺序和换行位置。`,
+    `1) 只输出一个 JSON 字符串数组，数组长度必须是 ${lines.length}，第 i 个元素是原文第 i 行的译文。`,
+    `2) 已经是${target}的行原样保留，不改写、不润色；空行对应空字符串 ""。`,
+    '3) 代码、变量名、URL、数字和标点保持原样；不要合并或拆分任何一行。',
+    '4) 不要输出 Markdown 代码块、编号或任何解释。',
+    '',
+    '原文：',
+    lines.join('\n')
+  ].join('\n')
+}
+
 class OcrError extends Error {
   constructor(code, message) {
     super(message)
@@ -90,11 +171,12 @@ function buildPrompt(targetLang) {
   const target = LANGUAGE_LABEL[targetLang] || LANGUAGE_LABEL.zh
   return [
     '你是一名严谨的 OCR 与翻译引擎。',
-    '第一步：逐字识别图片中的全部可见文字，保持原始阅读顺序和段落换行，不要增删内容，不要描述画面。',
-    `第二步：把识别结果翻译为${target}。遇到混合语言时只翻译不是${target}的片段，已经是${target}的字句必须逐字保留，不改写、不润色、不调整顺序，也不合并或拆分行。`,
+    '第一步：逐字识别图片中的全部可见文字，保持原始阅读顺序；按图片中的视觉行逐行输出，图片里在哪里换行就在哪里换行，不要合并行、不要自行折行，保留空行，不要增删内容，不要描述画面。',
+    `第二步：把识别结果逐行翻译为${target}。遇到混合语言时只翻译不是${target}的片段，已经是${target}的字句必须逐字保留，不改写、不润色、不调整顺序，也不合并或拆分行。`,
     '第三步：代码、变量名、命令、URL、数字和标点保持原样；不增删内容，不添加任何解释或总结。',
+    '第四步：原文每一行对应译文同一行，两者行数必须完全相同，换行位置必须一一对应。',
     '只输出一个 JSON 对象，不要输出 Markdown 代码块或任何解释：',
-    '{"original":"原文","translation":"译文","source_lang":"原文语言代码，如 en、zh、ja"}'
+    '{"lines":[{"original":"第 1 行原文","translation":"第 1 行译文"},{"original":"第 2 行原文","translation":"第 2 行译文"}],"source_lang":"原文语言代码，如 en、zh、ja"}'
   ].join('\n')
 }
 
@@ -148,6 +230,16 @@ function rateLimitWait(response, attempt) {
   return Math.min(RETRY_BASE * 2 ** (attempt - 1), RETRY_MAX)
 }
 
+// 百炼等平台在“免费额度用完 + 仅使用免费额度”时返回的提示
+function isFreeTierExhausted(detail) {
+  return /AllocationQuota\.FreeTierOnly|free\s*quota\s*(has\s*been\s*)?exhaust|use\s+free\s+tier\s+only|仅使用免费额度|免费额度.*(用完|耗尽)/i.test(
+    String(detail || '')
+  )
+}
+
+const FREE_TIER_MESSAGE =
+  '该模型的免费额度已用完，且平台开启了「仅使用免费额度」。请到服务商控制台关闭该模式并充值，或在设置里换一个仍有额度的模型。'
+
 function extractText(data) {
   let raw = data && data.choices && data.choices[0] && data.choices[0].message
     ? data.choices[0].message.content
@@ -190,8 +282,20 @@ function parseContent(data) {
     throw new OcrError('PARSE', '返回内容无法解析，请重试。')
   }
 
-  const original = typeof parsed.original === 'string' ? parsed.original.trim() : ''
-  const translation = typeof parsed.translation === 'string' ? parsed.translation.trim() : ''
+  let original = typeof parsed.original === 'string' ? parsed.original.trim() : ''
+  let translation = typeof parsed.translation === 'string' ? parsed.translation.trim() : ''
+
+  // 新格式：按视觉行成对返回，原文和译文天然逐行对齐
+  if (Array.isArray(parsed.lines) && parsed.lines.length) {
+    const pairs = parsed.lines.filter(
+      (item) => item && typeof item.original === 'string' && typeof item.translation === 'string'
+    )
+    if (pairs.length === parsed.lines.length) {
+      original = pairs.map((item) => item.original).join('\n').trim()
+      translation = pairs.map((item) => item.translation).join('\n').trim()
+    }
+  }
+
   if (!original) throw new OcrError('EMPTY', '没有识别到文字，换一个区域再试。')
   if (!translation) throw new OcrError('EMPTY', '译文没有生成，请重试。')
 
@@ -256,6 +360,9 @@ async function recognize({
         console.error('[glm] AUTH', response.status, detail)
         const reason = providerReason(detail)
 
+        if (isFreeTierExhausted(detail)) {
+          throw new OcrError('QUOTA', FREE_TIER_MESSAGE)
+        }
         if (/model\s*(is\s*)?disabled|model.*(not.*available|offline)|模型.*(禁用|下线|不可用)/i.test(detail)) {
           throw new OcrError('MODEL', '该模型已被平台禁用或下线，请在设置中换一个模型 ID。')
         }
@@ -276,6 +383,9 @@ async function recognize({
         console.error('[glm] 429', response.headers.get('retry-after') || '', detail)
         const reason = providerReason(detail)
 
+        if (isFreeTierExhausted(detail)) {
+          throw new OcrError('QUOTA', FREE_TIER_MESSAGE)
+        }
         // 额度用完、欠费这类问题重试没有意义，直接给出明确提示
         if (/(1302|1304|欠费|余额|额度|quota)/i.test(detail)) {
           throw new OcrError('QUOTA', reason || '免费额度已用完或账户受限，请更换服务商。')
@@ -296,6 +406,9 @@ async function recognize({
         console.error('[glm] HTTP', response.status, detail)
         const reason = providerReason(detail)
 
+        if (isFreeTierExhausted(detail)) {
+          throw new OcrError('QUOTA', FREE_TIER_MESSAGE)
+        }
         // 400/404 属于请求或账户问题，重试没有意义，直接给出可操作的原因
         if (response.status === 400 || response.status === 404) {
           if (/arrearage|overdue|欠费|欠款|余额不足/i.test(detail)) {
@@ -326,10 +439,25 @@ async function recognize({
 
       const data = await response.json()
       const parsed = parseContent(data)
-      return {
-        ...parsed,
-        translation: alignTranslation(parsed.original, parsed.translation, targetLang)
+      let translation = alignTranslation(parsed.original, parsed.translation, targetLang)
+      // 单次返回行数对不上时，按原文逐行重译一次，保证译文换行与原文一致
+      if (lineCount(translation) !== lineCount(parsed.original)) {
+        console.warn('[glm] 译文行数与原文不一致，按行重译')
+        try {
+          translation = await translateText({
+            providerId,
+            baseURL,
+            providerName,
+            apiKey,
+            targetLang,
+            text: parsed.original,
+            model
+          })
+        } catch (repairErr) {
+          console.error('[glm] 按行重译失败，保留模型原始译文', repairErr)
+        }
       }
+      return { ...parsed, translation }
     } catch (err) {
       if (err instanceof OcrError) {
         if (err.code === 'RATE_LIMIT' && attempt < attempts) {
@@ -362,6 +490,9 @@ async function requestText({ providerId, baseURL, providerName, apiKey, model, m
   let lastError = null
   // 翻译同样要关掉思考模式，否则 qwen3 / glm-4.5v 会先吐一大段思考再给译文
   const fastMode = fastModeOptions(providerId, model) || {}
+  // Kimi 等模型的采样参数是固定值，传 temperature 会被平台拒绝
+  const payload = { model, messages, ...fastMode }
+  if (!usesFixedTemperature(providerId, model)) payload.temperature = 0
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
@@ -371,7 +502,7 @@ async function requestText({ providerId, baseURL, providerName, apiKey, model, m
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ model, temperature: 0, messages, ...fastMode }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT)
       })
 
@@ -379,6 +510,9 @@ async function requestText({ providerId, baseURL, providerName, apiKey, model, m
         const detail = await response.text().catch(() => '')
         console.error('[glm] AUTH', response.status, detail)
         const reason = providerReason(detail)
+        if (isFreeTierExhausted(detail)) {
+          throw new OcrError('QUOTA', FREE_TIER_MESSAGE)
+        }
         if (/model\s*(is\s*)?disabled|model.*(not.*available|offline)|模型.*(禁用|下线|不可用)/i.test(detail)) {
           throw new OcrError('MODEL', '该模型已被平台禁用或下线，请在设置中换一个模型 ID。')
         }
@@ -389,6 +523,9 @@ async function requestText({ providerId, baseURL, providerName, apiKey, model, m
         const detail = await response.text().catch(() => '')
         console.error('[glm] 429', response.headers.get('retry-after') || '', detail)
         const reason = providerReason(detail)
+        if (isFreeTierExhausted(detail)) {
+          throw new OcrError('QUOTA', FREE_TIER_MESSAGE)
+        }
         if (/(1302|1304|欠费|余额|额度|quota)/i.test(detail)) {
           throw new OcrError('QUOTA', reason || '免费额度已用完或账户受限，请更换服务商。')
         }
@@ -406,6 +543,9 @@ async function requestText({ providerId, baseURL, providerName, apiKey, model, m
         const detail = await response.text().catch(() => '')
         console.error('[glm] HTTP', response.status, detail)
         const reason = providerReason(detail)
+        if (isFreeTierExhausted(detail)) {
+          throw new OcrError('QUOTA', FREE_TIER_MESSAGE)
+        }
         if (/model\s*(is\s*)?disabled|model.*(not.*available|offline)|模型.*(禁用|下线|不可用)/i.test(detail)) {
           throw new OcrError('MODEL', '该模型已被平台禁用或下线，请在设置中换一个模型 ID。')
         }
@@ -461,7 +601,7 @@ async function recognizeOcr({ providerId, baseURL, providerName, apiKey, model, 
   const prompt =
     model === 'deepseek-ai/DeepSeek-OCR'
       ? 'Free OCR.'
-      : '请提取图片中的全部文字，保持原有顺序和换行，只输出文字。'
+      : '请按图片中的视觉行逐行提取全部文字，保持原有顺序和换行：图片里在哪里换行就在哪里换行，不要合并行，不要自行折行，不要翻译，不要解释，只输出文字。'
   const messages = [
     {
       role: 'user',
@@ -476,14 +616,54 @@ async function recognizeOcr({ providerId, baseURL, providerName, apiKey, model, 
 
 async function translateText({ providerId, baseURL, providerName, apiKey, targetLang, text, model = TRANSLATE_MODEL }) {
   const target = LANGUAGE_LABEL[targetLang] || LANGUAGE_LABEL.zh
-  const messages = [
-    {
-      role: 'user',
-      content: `请把下面的文本翻译成${target}。要求：1) 逐行输出，行数、顺序与原文完全一致，不得增删行；2) 已经是${target}的行必须逐字保留，不改写、不润色；3) 代码、变量名、URL、数字、标点保持原样；4) 只输出结果，不要解释。\n\n${text}`
+  const lines = toLines(text)
+  if (!lines.length) throw new OcrError('EMPTY', '没有可翻译的文字。')
+
+  const raw = await requestText({
+    providerId,
+    baseURL,
+    providerName,
+    apiKey,
+    model,
+    messages: [{ role: 'user', content: buildLinePrompt(lines, target) }]
+  })
+  let translatedLines = parseTranslatedLines(raw, lines.length)
+  const sourceLang = dominantLang(lines.join('\n'))
+  const echoed =
+    translatedLines &&
+    sourceLang &&
+    sourceLang !== target &&
+    translatedLines.every((line, index) => line.trim() === lines[index].trim())
+
+  // 模型没有按行数返回时，逐行翻译兜底，确保换行位置不丢
+  if (!translatedLines || echoed) {
+    console.warn(
+      echoed ? '[glm] 模型原样返回未翻译，改为逐行翻译' : '[glm] 译文行数不一致，改为逐行翻译'
+    )
+    translatedLines = []
+    for (const line of lines) {
+      if (!line.trim()) {
+        translatedLines.push(line)
+        continue
+      }
+      const one = await requestText({
+        providerId,
+        baseURL,
+        providerName,
+        apiKey,
+        model,
+        messages: [
+          {
+            role: 'user',
+            content: `请把下面这一行翻译成${target}。只输出译文，不要解释，不要换行，不要加引号或编号：\n${line}`
+          }
+        ]
+      })
+      translatedLines.push(String(one).replace(/\r\n?/g, '\n').replace(/\s*\n+\s*/g, ' ').trim())
     }
-  ]
-  const translated = await requestText({ providerId, baseURL, providerName, apiKey, model, messages })
-  return alignTranslation(text, translated, targetLang)
+  }
+
+  return alignTranslation(text, translatedLines.join('\n'), targetLang)
 }
 
 // ---------- 讯飞：OCR 大模型 + 机器翻译 ----------
@@ -574,7 +754,30 @@ function collectXfyunText(node, out) {
   }
 }
 
-// 返回体里的 text 是 base64 编码的 JSON，优先取 document.markdown
+// 只取 OCR 结构里的 textline 节点：每个节点就是图片里的一行，按原顺序还原换行
+function collectXfyunLines(node, out) {
+  if (!node) return
+  if (Array.isArray(node)) {
+    node.forEach((item) => collectXfyunLines(item, out))
+    return
+  }
+  if (typeof node !== 'object') return
+  if (node.type === 'textline') {
+    const text = Array.isArray(node.text)
+      ? node.text.filter((part) => typeof part === 'string').join('')
+      : typeof node.text === 'string'
+        ? node.text
+        : ''
+    if (text.trim()) out.push(text.trim())
+    return
+  }
+  for (const key of Object.keys(node)) {
+    if (key === 'text') continue
+    collectXfyunLines(node[key], out)
+  }
+}
+
+// 返回体里的 text 是 base64 编码的 JSON；优先按 textline 还原图片里的逐行布局
 function xfyunPlainText(decoded) {
   let parsed = null
   try {
@@ -582,6 +785,11 @@ function xfyunPlainText(decoded) {
   } catch (err) {
     return decoded.trim()
   }
+
+  const pages = Array.isArray(parsed.image) ? parsed.image : []
+  const lines = []
+  for (const page of pages) collectXfyunLines(page, lines)
+  if (lines.length) return lines.join('\n')
 
   const document = Array.isArray(parsed.document) ? parsed.document : []
   const markdown = document.find(
@@ -593,7 +801,7 @@ function xfyunPlainText(decoded) {
   if (sed && typeof sed.value === 'string' && sed.value.trim()) return sed.value.trim()
 
   const chunks = []
-  const image = Array.isArray(parsed.image) ? parsed.image[0] : null
+  const image = pages[0] || null
   const content = image && image.content
   const candidate = Array.isArray(content) ? content[0] : content
   collectXfyunText(candidate, chunks)
@@ -767,24 +975,110 @@ async function xfyunTranslateChunk({ appId, apiKey, apiSecret, from, to, text })
   return String(dst).trim()
 }
 
+// 判断一行是否需要翻译以及方向；已是目标语言的整行直接保留
+function xfyunLinePlan(line, targetLang) {
+  if (!line.trim()) return null
+  if (targetLang === 'en') {
+    if (!/[\u4e00-\u9fff]/.test(line)) return null
+    return { from: 'cn', to: 'en' }
+  }
+  if (!/[A-Za-z]/.test(line)) return null
+  return { from: 'en', to: 'cn' }
+}
+
+// 单行翻译：超长行按字节切块，块之间不插入换行，保证输出仍是一行
+async function translateXfyunLine({ appId, apiKey, apiSecret, from, to, line }) {
+  if (!line.trim()) return line
+  const chunks = splitXfyunChunks(line, XFYUN_MT_CHUNK_BYTES)
+  if (!chunks.length) return line
+
+  let text = ''
+  for (const chunk of chunks) {
+    text += await xfyunTranslateChunk({ appId, apiKey, apiSecret, from, to, text: chunk })
+  }
+  return text.replace(/\r\n?/g, '\n').replace(/\s*\n+\s*/g, ' ').trim()
+}
+
+// 多行合并成一次请求；返回行数对不上时退回逐行，避免整组换行错位
+async function translateXfyunGroup({ appId, apiKey, apiSecret, from, to, lines }) {
+  if (lines.length === 1) {
+    return [await translateXfyunLine({ appId, apiKey, apiSecret, from, to, line: lines[0] })]
+  }
+
+  const text = lines.join('\n')
+  if (Buffer.byteLength(text, 'utf8') <= XFYUN_MT_CHUNK_BYTES) {
+    const dst = await xfyunTranslateChunk({ appId, apiKey, apiSecret, from, to, text })
+    const parts = String(dst)
+      .replace(/\r\n?/g, '\n')
+      .replace(/\n+$/, '')
+      .split('\n')
+    if (parts.length === lines.length) return parts
+    console.warn('[xfyun] 整组翻译行数不一致，改为逐行翻译')
+  }
+
+  const out = []
+  for (const line of lines) {
+    out.push(await translateXfyunLine({ appId, apiKey, apiSecret, from, to, line }))
+  }
+  return out
+}
+
 async function translateXfyun({ appId, apiKey, apiSecret, targetLang, text }) {
   if (!appId || !apiKey || !apiSecret) {
     throw new OcrError('NO_KEY', '讯飞需要 APPID、APIKey、APISecret 三项，请先在设置里填全。')
   }
 
-  const from = /[\u4e00-\u9fff]/.test(text) ? 'cn' : 'en'
-  const to = targetLang === 'en' ? 'en' : 'cn'
-  // 原文已经是目标语言时不调用接口，直接原样保留
-  if (from === to) return text
+  const lines = toLines(text)
+  if (!lines.length) throw new OcrError('EMPTY', '没有可翻译的文字。')
 
-  const chunks = splitXfyunChunks(text, XFYUN_MT_CHUNK_BYTES)
-  if (!chunks.length) throw new OcrError('EMPTY', '没有可翻译的文字。')
+  const out = []
+  let group = []
+  let groupFrom = ''
+  let groupTo = ''
+  let groupBytes = 0
 
-  const parts = []
-  for (const chunk of chunks) {
-    parts.push(await xfyunTranslateChunk({ appId, apiKey, apiSecret, from, to, text: chunk }))
+  const flush = async () => {
+    if (!group.length) return
+    const parts = await translateXfyunGroup({
+      appId,
+      apiKey,
+      apiSecret,
+      from: groupFrom,
+      to: groupTo,
+      lines: group
+    })
+    out.push(...parts)
+    group = []
+    groupFrom = ''
+    groupTo = ''
+    groupBytes = 0
   }
-  return parts.join('\n')
+
+  for (const line of lines) {
+    const plan = xfyunLinePlan(line, targetLang)
+    if (!plan) {
+      await flush()
+      out.push(line)
+      continue
+    }
+
+    const bytes = Buffer.byteLength(line, 'utf8')
+    if (
+      group.length &&
+      (plan.from !== groupFrom ||
+        plan.to !== groupTo ||
+        groupBytes + bytes + 1 > XFYUN_MT_CHUNK_BYTES)
+    ) {
+      await flush()
+    }
+
+    groupFrom = plan.from
+    groupTo = plan.to
+    group.push(line)
+    groupBytes += bytes + (group.length > 1 ? 1 : 0)
+  }
+  await flush()
+  return out.join('\n')
 }
 
 // 纯文本翻译：中文翻成英文，其它语言翻成中文，方向由输入自动决定
@@ -806,7 +1100,11 @@ async function translatePlain({
 
   if (providerId === 'xfyun') {
     const translation = await translateXfyun({ appId, apiKey, apiSecret, targetLang, text: raw })
-    return { sourceLang, targetLang, translation }
+    return {
+      sourceLang,
+      targetLang,
+      translation: alignTranslation(raw, translation, targetLang)
+    }
   }
 
   const translation = await translateText({
@@ -816,7 +1114,7 @@ async function translatePlain({
     apiKey,
     targetLang,
     text: raw,
-    model: model || textModelFor(providerId)
+    model: translationModelFor(providerId, model)
   })
   return { sourceLang, targetLang, translation }
 }

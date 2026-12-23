@@ -1,5 +1,14 @@
 [
   {
+    "id": "zhipu",
+    "name": "智谱",
+    "baseURL": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+    "defaultModel": "glm-4.6v-flash",
+    "textModel": "glm-4.6v-flash",
+    "keyUrl": "https://bigmodel.cn/apikey/platform",
+    "note": "glm-4.6v-flash 免费，128K 上下文。"
+  },
+  {
     "id": "xfyun",
     "name": "讯飞",
     "baseURL": "https://cbm01.cn-huabei-1.xf-yun.com/v1/private/se75ocrbm",
@@ -17,21 +26,12 @@
     "note": "DeepSeek-OCR / PaddleOCR-VL 免费，自动用 Hunyuan-MT 翻译；也可填写其他视觉模型 ID。"
   },
   {
-    "id": "zhipu",
-    "name": "智谱",
-    "baseURL": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-    "defaultModel": "glm-4.6v-flash",
-    "textModel": "glm-4.6v-flash",
-    "keyUrl": "https://bigmodel.cn/apikey/platform",
-    "note": "glm-4.6v-flash 免费，128K 上下文。"
-  },
-  {
     "id": "dashscope",
     "name": "通义百炼",
     "baseURL": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
     "defaultModel": "qwen3.8-omni-flash",
     "textModel": "qwen3.8-omni-flash",
     "keyUrl": "https://bailian.console.aliyun.com/?apiKey=1#/api-key",
-    "note": "qwen3.8-omni-flash 有 100 万试用 tokens（90 天），到期后按量计费；支持识图。"
+    "note": ""
   }
 ]

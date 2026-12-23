@@ -51,7 +51,7 @@ const mockProviders = [
     hasSecret: false,
     appId: '',
     keyUrl: 'https://bailian.console.aliyun.com/?apiKey=1#/api-key',
-    note: 'qwen3.8-omni-flash 有 100 万试用 tokens（90 天），到期后按量计费；支持识图。'
+    note: ''
   },
   {
     id: 'siliconflow',
@@ -80,7 +80,7 @@ const mockProviders = [
 ]
 
 // 与设置页保持一致的服务商顺序
-const MOCK_PROVIDER_ORDER = ['xfyun', 'siliconflow', 'zhipu', 'dashscope']
+const MOCK_PROVIDER_ORDER = ['zhipu', 'xfyun', 'siliconflow', 'dashscope']
 mockProviders.sort(
   (a, b) => MOCK_PROVIDER_ORDER.indexOf(a.id) - MOCK_PROVIDER_ORDER.indexOf(b.id)
 )
