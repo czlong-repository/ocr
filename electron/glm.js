@@ -1081,7 +1081,177 @@ async function translateXfyun({ appId, apiKey, apiSecret, targetLang, text }) {
   return out.join('\n')
 }
 
-// 纯文本翻译：中文翻成英文，其它语言翻成中文，方向由输入自动决定
+// 词性和词性名兜底：模型偶尔只给 n. 不给“名词”，按常见缩写补齐
+const POS_NAMES = {
+  'n.': '名词',
+  'v.': '动词',
+  'vt.': '及物动词',
+  'vi.': '不及物动词',
+  'adj.': '形容词',
+  'adv.': '副词',
+  'prep.': '介词',
+  'conj.': '连词',
+  'pron.': '代词',
+  'num.': '数词',
+  'art.': '冠词',
+  'int.': '感叹词',
+  'phr.': '短语'
+}
+
+// 判断输入像不像一个词或短语（而不是整句）：没有换行和句读标点，词数不超过 5 个
+function looksLikeTerm(text) {
+  const value = String(text == null ? '' : text).trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+  if (!value || /[\r\n]/.test(value)) return false
+  if (value.length > 48) return false
+  if (/[.!?。！？；;：:,，、]/.test(value)) return false
+  return value.split(/\s+/).length <= 5
+}
+
+// 讯飞机器翻译、硅基流动的 Hunyuan-MT 和各类 OCR 专用模型给不了词性和多义项；
+// 只有能听结构化指令的大模型才发词典请求
+function supportsDictionary(providerId, model) {
+  const name = String(model || '').trim()
+  if (!name) return false
+  if (providerId === 'xfyun') return false
+  if (name === TRANSLATE_MODEL) return false
+  if (providerId === 'siliconflow' && (OCR_ONLY_MODELS.has(name) || /ocr/i.test(name))) return false
+  return true
+}
+
+const DICT_UNSUPPORTED_NOTE =
+  '当前服务商仅支持整句翻译；词性、多义项需要智谱/通义等大模型。'
+const DICT_MISMATCH_NOTE = '词典结果未能对应到原词，已回退为整句翻译；可以再试一次。'
+
+function normalizeTerm(value) {
+  return String(value == null ? '' : value)
+    .trim()
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+}
+
+function buildDictionaryPrompt(text, target, retry) {
+  return [
+    `你是一部严谨的双语词典。用户输入是一个词或短语，请翻译成${target}，并列出它的词典式释义。`,
+    '要求：',
+    '1) 列出该词/短语的所有常见词性，例如 n.（名词）、v.（动词）、adj.（形容词）、adv.（副词）、prep.（介词）、conj.（连词）、pron.（代词）、num.（数词）、int.（感叹词）、phr.（短语）；没有常见用法的词性不要列。',
+    `2) 每个词性单独一项，meanings 里列全该词性的常见${target}释义，常用义项在前；不要写例句、编号或解释。`,
+    `3) 如果原文本身已经是${target}，保留原文并给出另一种语言的对应释义，词性照常标注。`,
+    '4) related 列出常见派生词或词形变化（复数、过去式、形容词形式等），每项含 word、pos、meanings；没有就返回空数组。',
+    '5) 只写有把握的常见义项，不要编造生僻义。',
+    '6) word 字段必须原样返回下面“输入”里的词或短语，不得替换成别的词；entries 和 related 必须围绕这个词条。',
+    '只输出一个 JSON 对象，不要 Markdown 代码块，不要任何解释：',
+    '{"word":"词或短语","entries":[{"pos":"n.","posName":"名词","meanings":["释义1","释义2"]}],"related":[{"word":"相关词","pos":"n.","meanings":["释义1"]}],"translation":"主要译文"}',
+    '',
+    `输入：${text}`,
+    ...(retry ? ['注意：上一次的输出与原词对不上，这次必须只围绕上面的输入作答。'] : [])
+  ].join('\n')
+}
+
+function normalizeMeanings(list) {
+  if (!Array.isArray(list)) return []
+  const seen = new Set()
+  const out = []
+  for (const item of list) {
+    if (typeof item !== 'string') continue
+    const value = item.trim().replace(/^[-•·]\s*/, '')
+    if (!value || seen.has(value)) continue
+    seen.add(value)
+    out.push(value)
+  }
+  return out
+}
+
+// 解析词典 JSON；解析不出有效词性义项时返回 null，由调用方回退到整句翻译
+function parseDictionary(raw, fallbackWord) {
+  const cleaned = stripCodeFence(raw)
+  if (!cleaned) return null
+
+  let parsed = null
+  try {
+    parsed = JSON.parse(cleaned)
+  } catch (err) {
+    const match = cleaned.match(/\{[\s\S]*\}/)
+    if (!match) return null
+    try {
+      parsed = JSON.parse(match[0])
+    } catch (inner) {
+      return null
+    }
+  }
+  if (!parsed || typeof parsed !== 'object') return null
+
+  const entries = []
+  if (Array.isArray(parsed.entries)) {
+    for (const item of parsed.entries) {
+      if (!item || typeof item !== 'object') continue
+      const meanings = normalizeMeanings(item.meanings)
+      if (!meanings.length) continue
+      const pos = typeof item.pos === 'string' && item.pos.trim() ? item.pos.trim() : ''
+      const rawName = typeof item.posName === 'string' && item.posName.trim() ? item.posName.trim() : ''
+      if (!pos && !rawName) continue
+      entries.push({
+        pos: pos || rawName,
+        posName: rawName || POS_NAMES[(pos || '').toLowerCase()] || pos,
+        meanings
+      })
+    }
+  }
+  if (!entries.length) return null
+
+  const related = []
+  if (Array.isArray(parsed.related)) {
+    for (const item of parsed.related) {
+      if (!item || typeof item !== 'object') continue
+      const word = typeof item.word === 'string' ? item.word.trim() : ''
+      const meanings = normalizeMeanings(item.meanings)
+      if (!word || !meanings.length) continue
+      related.push({
+        word,
+        pos: typeof item.pos === 'string' && item.pos.trim() ? item.pos.trim() : '—',
+        meanings
+      })
+    }
+  }
+
+  const word = typeof parsed.word === 'string' && parsed.word.trim() ? parsed.word.trim() : fallbackWord
+  const translation =
+    typeof parsed.translation === 'string' && parsed.translation.trim()
+      ? parsed.translation.trim()
+      : entries[0].meanings.join('；')
+  return { word, translation, entries, related }
+}
+
+async function requestDictionary({ providerId, baseURL, providerName, apiKey, model, text, targetLang }) {
+  const target = LANGUAGE_LABEL[targetLang] || LANGUAGE_LABEL.zh
+  // 模型偶尔会答非所问（返回另一个词的词典），核对 word 是否与原词一致；不一致重试一次，仍不一致就回退
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const raw = await requestText({
+      providerId,
+      baseURL,
+      providerName,
+      apiKey,
+      model,
+      messages: [{ role: 'user', content: buildDictionaryPrompt(text, target, attempt > 1) }]
+    })
+    const dictionary = parseDictionary(raw, '')
+    if (dictionary && normalizeTerm(dictionary.word) === normalizeTerm(text)) {
+      return { ...dictionary, word: text }
+    }
+    console.warn(
+      '[translate] 词典结果与原词不一致',
+      attempt === 1 ? '重试' : '放弃',
+      JSON.stringify(text),
+      '->',
+      JSON.stringify(dictionary && dictionary.word)
+    )
+  }
+  return null
+}
+
+// 纯文本翻译：中文翻成英文，其它语言翻成中文，方向由输入自动决定。
+// 输入是词或短语时优先要“词性 + 多义项 + 相关词形”的词典结果；
+// 模型给不了（专用翻译接口或 JSON 解析失败）就回退到整句翻译，不丢译文。
 async function translatePlain({
   providerId,
   baseURL,
@@ -1097,13 +1267,58 @@ async function translatePlain({
 
   const targetLang = /[\u4e00-\u9fff]/.test(raw) ? 'en' : 'zh'
   const sourceLang = targetLang === 'en' ? 'zh' : 'en'
+  const term = looksLikeTerm(raw)
 
   if (providerId === 'xfyun') {
     const translation = await translateXfyun({ appId, apiKey, apiSecret, targetLang, text: raw })
     return {
       sourceLang,
       targetLang,
-      translation: alignTranslation(raw, translation, targetLang)
+      translation: alignTranslation(raw, translation, targetLang),
+      dictionary: null,
+      term,
+      dictionaryNote: term ? DICT_UNSUPPORTED_NOTE : ''
+    }
+  }
+
+  const translationModel = translationModelFor(providerId, model)
+  let dictionaryNote = ''
+
+  if (term) {
+    if (supportsDictionary(providerId, translationModel)) {
+      try {
+        const dictionary = await requestDictionary({
+          providerId,
+          baseURL,
+          providerName,
+          apiKey,
+          model: translationModel,
+          text: raw,
+          targetLang
+        })
+        if (dictionary) {
+          return {
+            sourceLang,
+            targetLang,
+            translation: dictionary.translation,
+            dictionary: {
+              word: dictionary.word,
+              entries: dictionary.entries,
+              related: dictionary.related
+            },
+            term,
+            dictionaryNote: ''
+          }
+        }
+        dictionaryNote = DICT_MISMATCH_NOTE
+      } catch (err) {
+        // 词典请求解析不出东西才回退；网络、限流、鉴权等错误照常抛给上层提示
+        if (!(err instanceof OcrError) || !['PARSE', 'EMPTY'].includes(err.code)) throw err
+        console.warn('[translate] 词典结果解析失败，回退整句翻译', err.code)
+        dictionaryNote = DICT_MISMATCH_NOTE
+      }
+    } else {
+      dictionaryNote = DICT_UNSUPPORTED_NOTE
     }
   }
 
@@ -1114,9 +1329,9 @@ async function translatePlain({
     apiKey,
     targetLang,
     text: raw,
-    model: translationModelFor(providerId, model)
+    model: translationModel
   })
-  return { sourceLang, targetLang, translation }
+  return { sourceLang, targetLang, translation, dictionary: null, term, dictionaryNote }
 }
 
 module.exports = {
@@ -1126,6 +1341,8 @@ module.exports = {
   translatePlain,
   recognizeXfyun,
   translateXfyun,
+  looksLikeTerm,
+  parseDictionary,
   OcrError,
   DEFAULT_API_URL,
   OCR_ONLY_MODELS,

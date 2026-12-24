@@ -15,6 +15,7 @@ home-prototypes.html
 icon-prototypes.html
 ui-prototypes.html
 ui-directions.html
+translate-prototypes.html
 vibe_images/
 .trae-html-share-packages/
 
@@ -27,6 +28,7 @@ yarn-error.log*
 
 # 临时文件
 .tmp/
+.work/
 temp/
 uploads/
 .uploads/

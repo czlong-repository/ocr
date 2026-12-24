@@ -8,6 +8,8 @@ const props = defineProps({
   triggerType: { type: String, default: 'mouse' },
   triggerButton: { type: String, default: 'middle' },
   hotkey: { type: String, default: 'Ctrl+Alt+O' },
+  wakeHotkey: { type: String, default: 'Alt+O' },
+  translateHotkey: { type: String, default: 'Alt+T' },
   autoLaunch: { type: Boolean, default: true },
   activeProvider: { type: String, default: 'zhipu' },
   providers: { type: Array, default: () => [] }
@@ -47,6 +49,8 @@ const form = reactive({
   triggerType: 'mouse',
   triggerButton: 'middle',
   hotkey: '',
+  wakeHotkey: 'Alt+O',
+  translateHotkey: 'Alt+T',
   autoLaunch: true,
   keys: {},
   appIds: {},
@@ -56,7 +60,8 @@ const form = reactive({
 
 const error = ref('')
 const saving = ref(false)
-const recording = ref(false)
+// '' 未在录制；'trigger' 录制截屏快捷键；'wake' 录制唤醒快捷键；'translate' 录制翻译快捷键
+const recording = ref('')
 const touched = ref(false)
 let recordHandler = null
 let recordMouseHandler = null
@@ -116,6 +121,9 @@ function initForm() {
   form.triggerType = props.triggerType === 'keyboard' ? 'keyboard' : 'mouse'
   form.triggerButton = ['middle', 'x1', 'x2'].includes(props.triggerButton) ? props.triggerButton : 'middle'
   form.hotkey = typeof props.hotkey === 'string' ? props.hotkey : ''
+  form.wakeHotkey = typeof props.wakeHotkey === 'string' ? props.wakeHotkey : 'Alt+O'
+  form.translateHotkey =
+    typeof props.translateHotkey === 'string' ? props.translateHotkey : 'Alt+T'
   form.autoLaunch = props.autoLaunch !== false
   form.keys = {}
   form.appIds = {}
@@ -145,7 +153,7 @@ function markTouched() {
 }
 
 function stopRecord() {
-  recording.value = false
+  recording.value = ''
   if (recordHandler) {
     window.removeEventListener('keydown', recordHandler, true)
     recordHandler = null
@@ -193,9 +201,9 @@ function toAccelerator(event) {
   return [...modifiers, main].join('+')
 }
 
-function startRecord() {
+function startRecord(target = 'trigger') {
   stopRecord()
-  recording.value = true
+  recording.value = target
   recordHandler = (event) => {
     if (event.repeat) return
     if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey) {
@@ -207,22 +215,31 @@ function startRecord() {
     if (!accelerator) return
     event.preventDefault()
     event.stopPropagation()
-    form.hotkey = accelerator
-    form.triggerType = 'keyboard'
+    if (recording.value === 'wake') {
+      form.wakeHotkey = accelerator
+    } else if (recording.value === 'translate') {
+      form.translateHotkey = accelerator
+    } else {
+      form.hotkey = accelerator
+      form.triggerType = 'keyboard'
+    }
     stopRecord()
   }
   window.addEventListener('keydown', recordHandler, true)
 
-  recordMouseHandler = (event) => {
-    const button = MOUSE_BUTTONS[event.button]
-    if (!button) return
-    event.preventDefault()
-    event.stopPropagation()
-    form.triggerType = 'mouse'
-    form.triggerButton = button
-    stopRecord()
+  // 唤醒快捷键只接受键盘组合；截屏触发方式还允许用鼠标键
+  if (target === 'trigger') {
+    recordMouseHandler = (event) => {
+      const button = MOUSE_BUTTONS[event.button]
+      if (!button) return
+      event.preventDefault()
+      event.stopPropagation()
+      form.triggerType = 'mouse'
+      form.triggerButton = button
+      stopRecord()
+    }
+    window.addEventListener('mousedown', recordMouseHandler, true)
   }
-  window.addEventListener('mousedown', recordMouseHandler, true)
 }
 
 onUnmounted(stopRecord)
@@ -238,6 +255,15 @@ async function submit() {
 
   if (form.triggerType === 'keyboard' && !form.hotkey.trim()) {
     error.value = '请先按下一个键盘组合键，或改为鼠标按键触发。'
+    return
+  }
+  const hotkeys = [
+    form.triggerType === 'keyboard' ? form.hotkey.trim() : '',
+    form.wakeHotkey.trim(),
+    form.translateHotkey.trim()
+  ].filter(Boolean)
+  if (new Set(hotkeys.map((item) => item.toLowerCase())).size !== hotkeys.length) {
+    error.value = '快捷键不能重复，请为截屏、唤醒、翻译分别设置不同的组合。'
     return
   }
 
@@ -277,6 +303,8 @@ async function submit() {
       triggerType: form.triggerType,
       triggerButton: form.triggerButton,
       hotkey: form.hotkey,
+      wakeHotkey: form.wakeHotkey.trim(),
+      translateHotkey: form.translateHotkey.trim(),
       autoLaunch: form.autoLaunch,
       activeProvider: form.activeProvider,
       providers: props.providers.map((provider) => ({
@@ -448,10 +476,14 @@ async function submit() {
             </button>
           </div>
           <span class="s-cur">
-            <span v-if="recording" class="s-rec">请按下组合键，或按一个鼠标键…</span>
+            <span v-if="recording === 'trigger'" class="s-rec">请按下组合键，或按一个鼠标键…</span>
             <span v-else>当前 <b>{{ triggerLabel }}</b></span>
-            <button class="s-link" type="button" @click="recording ? stopRecord() : startRecord()">
-              {{ recording ? '取消' : '修改' }}
+            <button
+              class="s-link"
+              type="button"
+              @click="recording === 'trigger' ? stopRecord() : startRecord('trigger')"
+            >
+              {{ recording === 'trigger' ? '取消' : '修改' }}
             </button>
           </span>
         </div>
@@ -494,6 +526,62 @@ async function submit() {
           </div>
         </div>
       </template>
+      </div>
+
+      <div class="s-group">
+        <div class="s-row is-inline">
+          <span>唤醒快捷键</span>
+          <div>
+            <span class="s-cur">
+              <span v-if="recording === 'wake'" class="s-rec">请按下唤醒组合键…</span>
+              <span v-else>当前 <b>{{ form.wakeHotkey || '未启用' }}</b></span>
+              <button
+                class="s-link"
+                type="button"
+                @click="recording === 'wake' ? stopRecord() : startRecord('wake')"
+              >
+                {{ recording === 'wake' ? '取消' : '修改' }}
+              </button>
+              <button
+                v-if="form.wakeHotkey && recording !== 'wake'"
+                class="s-link"
+                type="button"
+                @click="form.wakeHotkey = ''"
+              >
+                停用
+              </button>
+            </span>
+            <p class="s-note">任意界面按下该组合键，把拾字窗口唤到前台；默认 Alt+O，留空即停用。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="s-group">
+        <div class="s-row is-inline">
+          <span>翻译快捷键</span>
+          <div>
+            <span class="s-cur">
+              <span v-if="recording === 'translate'" class="s-rec">请按下翻译组合键…</span>
+              <span v-else>当前 <b>{{ form.translateHotkey || '未启用' }}</b></span>
+              <button
+                class="s-link"
+                type="button"
+                @click="recording === 'translate' ? stopRecord() : startRecord('translate')"
+              >
+                {{ recording === 'translate' ? '取消' : '修改' }}
+              </button>
+              <button
+                v-if="form.translateHotkey && recording !== 'translate'"
+                class="s-link"
+                type="button"
+                @click="form.translateHotkey = ''"
+              >
+                停用
+              </button>
+            </span>
+            <p class="s-note">任意界面按下该组合键，把拾字窗口唤到前台并打开文字翻译；默认 Alt+T，留空即停用。</p>
+          </div>
+        </div>
       </div>
 
       <div class="s-group">

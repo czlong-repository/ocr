@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import WindowBar from './components/WindowBar.vue'
 import ResultBook from './components/ResultBook.vue'
 import HistoryDrawer from './components/HistoryDrawer.vue'
+import TextHistoryRail from './components/TextHistoryRail.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
 import { api } from './lib/bridge'
 
@@ -16,6 +17,8 @@ const holdMs = ref(500)
 const triggerType = ref('mouse')
 const triggerButton = ref('middle')
 const hotkey = ref('Ctrl+Alt+O')
+const wakeHotkey = ref('Alt+O')
+const translateHotkey = ref('Alt+T')
 const autoLaunch = ref(true)
 const retryLeft = ref(0)
 const activeProvider = ref('zhipu')
@@ -33,19 +36,27 @@ const resultFromHistory = ref(false)
 
 // 文字翻译：不经过截图，按输入内容自动决定方向
 const plainInput = ref('')
-const plainOutput = ref('')
+const plainInputEl = ref(null)
+const plainResult = ref(null)
 const plainBusy = ref(false)
 const plainError = ref('')
+const textHistory = ref([])
+const textClearArmed = ref(false)
 const plainDirection = computed(() => {
-  if (!plainInput.value.trim()) return '中文译成英文，英文译成中文'
+  if (!plainInput.value.trim()) return '自动判断方向'
   return /[\u4e00-\u9fff]/.test(plainInput.value) ? '中文 → English' : 'English → 简体中文'
 })
 
 let toastTimer = null
 let retryTimer = null
 let armTimer = null
+let textArmTimer = null
 let offOcr = null
 let offHistory = null
+let offTextHistory = null
+let offOpenTranslate = null
+// 进入文字翻译页后是否要把焦点放进原文输入框（等页面切换动画结束再聚焦）
+let focusPlainPending = false
 
 const BUTTON_LABELS = { middle: '鼠标中键', x1: '鼠标侧键（后退）', x2: '鼠标侧键（前进）' }
 
@@ -120,6 +131,8 @@ function disarmClear() {
 
 function goHome() {
   stopRetryCountdown()
+  focusPlainPending = false
+  disarmTextClear()
   current.value = null
   errorMessage.value = ''
   errorCode.value = ''
@@ -128,11 +141,54 @@ function goHome() {
 }
 
 function openTranslate() {
+  stopRetryCountdown()
   plainError.value = ''
+  disarmClear()
+  disarmTextClear()
+  if (view.value === 'text') {
+    focusPlainInput()
+    return
+  }
+  focusPlainPending = true
   view.value = 'text'
 }
 
-function resetPlainResult() {
+function focusPlainInput() {
+  const el = plainInputEl.value
+  if (!el) return
+  el.focus()
+  const end = typeof el.value === 'string' ? el.value.length : 0
+  try {
+    el.setSelectionRange(end, end)
+  } catch (err) {
+    // 某些渲染环境下 setSelectionRange 不可用，保留焦点即可
+  }
+}
+
+// <transition mode="out-in"> 会在新页面真正挂载后触发 after-enter，此时再聚焦
+function onViewEntered() {
+  if (!focusPlainPending) return
+  focusPlainPending = false
+  focusPlainInput()
+}
+
+function disarmTextClear() {
+  textClearArmed.value = false
+  clearTimeout(textArmTimer)
+}
+
+// 只有把原文全部清空时才撤掉当前译文；只改动部分文字时译文保留，等重新翻译再更新
+function onPlainInput() {
+  plainError.value = ''
+  if (!plainResult.value) return
+  if (!plainInput.value.trim()) {
+    plainResult.value = null
+  }
+}
+
+function clearPlainInput() {
+  plainInput.value = ''
+  plainResult.value = null
   plainError.value = ''
 }
 
@@ -141,6 +197,7 @@ async function runTranslate() {
   const text = plainInput.value.trim()
   if (!text) {
     plainError.value = '请先输入要翻译的内容。'
+    plainResult.value = null
     return
   }
   plainBusy.value = true
@@ -151,7 +208,11 @@ async function runTranslate() {
       plainError.value = (res && res.message) || '翻译失败，请稍后重试。'
       return
     }
-    plainOutput.value = res.translation || ''
+    // 请求期间原文又被改掉时，不把过期译文挂到新原文下面
+    if (plainInput.value.trim() !== text) return
+    plainInput.value = res.record ? res.record.original : text
+    plainResult.value = res.record || null
+    if (Array.isArray(res.history)) textHistory.value = res.history
   } catch (err) {
     plainError.value = (err && err.message) || '翻译失败，请稍后重试。'
   } finally {
@@ -159,14 +220,48 @@ async function runTranslate() {
   }
 }
 
-async function copyPlain() {
-  if (!plainOutput.value) return
+function recordDirection(record) {
+  if (!record) return plainDirection.value
+  const from = record.sourceLang === 'zh' ? '中文' : record.sourceLang === 'en' ? 'English' : ''
+  const to = record.targetLang === 'en' ? 'English' : '简体中文'
+  return from ? `${from} → ${to}` : plainDirection.value
+}
+
+function selectTextHistory(item) {
+  if (!item) return
+  plainInput.value = item.original
+  plainResult.value = item
+  plainError.value = ''
+  disarmTextClear()
+  view.value = 'text'
+}
+
+function requestClearTextHistory() {
+  if (!textHistory.value.length) return
+  if (!textClearArmed.value) {
+    textClearArmed.value = true
+    clearTimeout(textArmTimer)
+    textArmTimer = setTimeout(() => {
+      textClearArmed.value = false
+    }, 3000)
+    return
+  }
+  disarmTextClear()
+  clearTextHistory()
+}
+
+async function clearTextHistory() {
   try {
-    await api.copyText(plainOutput.value)
-    showToast('已复制译文')
+    const result = await api.clearTextHistory()
+    if (result && result.ok === false) {
+      showToast(result.message || '清空失败')
+      return
+    }
+    textHistory.value = result && Array.isArray(result.history) ? result.history : []
+    showToast('翻译历史已清空')
   } catch (err) {
-    console.error('[app] 复制失败', err)
-    showToast('复制失败')
+    console.error('[app] 清空翻译历史失败', err)
+    showToast('清空失败')
   }
 }
 
@@ -196,10 +291,14 @@ async function bootstrap() {
       ? state.triggerButton
       : 'middle'
     hotkey.value = typeof state.hotkey === 'string' ? state.hotkey : 'Ctrl+Alt+O'
+    wakeHotkey.value = typeof state.wakeHotkey === 'string' ? state.wakeHotkey : 'Alt+O'
+    translateHotkey.value =
+      typeof state.translateHotkey === 'string' ? state.translateHotkey : 'Alt+T'
     autoLaunch.value = state.autoLaunch !== false
     activeProvider.value = state.activeProvider || 'zhipu'
     providers.value = Array.isArray(state.providers) ? state.providers : []
     history.value = Array.isArray(state.history) ? state.history : []
+    textHistory.value = Array.isArray(state.textHistory) ? state.textHistory : []
   } catch (err) {
     console.error('[app] 读取本地状态失败', err)
     showToast('读取本地设置失败')
@@ -293,6 +392,26 @@ function closeWindow() {
 
 // 只有本窗口拿到焦点时浏览器才会派发 keydown，天然满足「焦点在本程序」才收起
 function onWindowKeydown(event) {
+  // 结果区（OCR 原文/译文、文字翻译结果）选中文字后按 Ctrl/Cmd+C 直接复制
+  const isCopy =
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    typeof event.key === 'string' &&
+    event.key.toLowerCase() === 'c'
+  if (isCopy) {
+    const target = event.target
+    const tag = target && target.tagName
+    const inField = tag === 'INPUT' || tag === 'TEXTAREA' || (target && target.isContentEditable)
+    const selection = window.getSelection ? window.getSelection() : null
+    const selected = selection && !selection.isCollapsed ? selection.toString() : ''
+    if (!inField && selected) {
+      event.preventDefault()
+      copy({ text: selected, label: '已复制' })
+      return
+    }
+  }
+
   if (event.key !== 'Escape' || event.isComposing) return
   // 设置页录制快捷键时 Esc 用来结束录制，已被上游 preventDefault，交给它处理
   if (event.defaultPrevented) return
@@ -367,6 +486,8 @@ function handleSaved(config) {
       triggerButton.value = config.triggerButton
     }
     if (typeof config.hotkey === 'string') hotkey.value = config.hotkey
+    if (typeof config.wakeHotkey === 'string') wakeHotkey.value = config.wakeHotkey
+    if (typeof config.translateHotkey === 'string') translateHotkey.value = config.translateHotkey
     if (typeof config.autoLaunch === 'boolean') autoLaunch.value = config.autoLaunch
     activeProvider.value = config.activeProvider || activeProvider.value
     if (Array.isArray(config.providers)) providers.value = config.providers
@@ -381,6 +502,12 @@ onMounted(() => {
   offHistory = api.onHistory((list) => {
     if (Array.isArray(list)) history.value = list
   })
+  offTextHistory = api.onTextHistory((list) => {
+    if (Array.isArray(list)) textHistory.value = list
+  })
+  offOpenTranslate = api.onOpenTranslate(() => {
+    openTranslate()
+  })
   window.addEventListener('keydown', onWindowKeydown)
 })
 
@@ -388,8 +515,11 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onWindowKeydown)
   if (offOcr) offOcr()
   if (offHistory) offHistory()
+  if (offTextHistory) offTextHistory()
+  if (offOpenTranslate) offOpenTranslate()
   clearTimeout(toastTimer)
   clearTimeout(armTimer)
+  clearTimeout(textArmTimer)
   stopRetryCountdown()
 })
 </script>
@@ -399,7 +529,7 @@ onUnmounted(() => {
     <WindowBar @minimize="minimize" @maximize="toggleMaximize" @close="closeWindow" />
 
     <main class="stage">
-      <transition name="fade" mode="out-in">
+      <transition name="fade" mode="out-in" @after-enter="onViewEntered">
         <div v-if="view === 'idle'" key="idle" class="s-body">
           <section class="s-left">
             <div class="s-standby">
@@ -500,31 +630,108 @@ onUnmounted(() => {
           />
         </div>
 
-        <section v-else-if="view === 'text'" key="text" class="s-left s-plain">
-          <p class="s-big">文字翻译</p>
-          <p class="s-note">{{ plainDirection }} · 回车翻译，Shift + 回车换行</p>
+        <div v-else-if="view === 'text'" key="text" class="s-body">
+          <section class="s-left s-plain">
+            <div class="s-plain__head">
+              <b>文字翻译</b>
+              <span class="s-plain__dir">{{ plainDirection }}</span>
+            </div>
 
-          <textarea
-            v-model="plainInput"
-            class="s-plain__input"
-            rows="6"
-            spellcheck="false"
-            placeholder="粘贴或输入要翻译的文字"
-            @input="resetPlainResult"
-            @keydown.enter="onPlainEnter"
-          ></textarea>
+            <div class="s-plain__editor">
+              <textarea
+                v-model="plainInput"
+                ref="plainInputEl"
+                class="s-plain__input"
+                rows="3"
+                spellcheck="false"
+                placeholder="粘贴或输入要翻译的文字"
+                @input="onPlainInput"
+                @keydown.enter="onPlainEnter"
+              ></textarea>
+              <div class="s-plain__bar">
+                <button class="s-btn" type="button" :disabled="plainBusy" @click="runTranslate">
+                  {{ plainBusy ? '翻译中…' : '翻译' }}
+                </button>
+                <span class="s-plain__kbd">回车翻译 · Shift+回车换行</span>
+              </div>
+            </div>
 
-          <div class="s-acts">
-            <button class="s-btn" type="button" :disabled="plainBusy" @click="runTranslate">
-              {{ plainBusy ? '翻译中…' : '翻译' }}
-            </button>
-            <button v-if="plainOutput" class="s-link" type="button" @click="copyPlain">复制译文</button>
-            <button class="s-link" type="button" @click="goHome">返回</button>
-          </div>
+            <div class="s-plain__res">
+              <p v-if="plainError" class="s-plain__empty is-warn">{{ plainError }}</p>
+              <template v-else-if="plainResult">
+                <template
+                  v-if="
+                    plainResult.dictionary &&
+                    plainResult.dictionary.entries &&
+                    plainResult.dictionary.entries.length
+                  "
+                >
+                  <div class="s-plain__word">
+                    <b>{{ plainResult.dictionary.word || plainResult.original }}</b>
+                    <span>{{ recordDirection(plainResult) }}</span>
+                  </div>
+                  <div class="s-dict">
+                    <div
+                      v-for="(entry, index) in plainResult.dictionary.entries"
+                      :key="index"
+                      class="s-dict__row"
+                    >
+                      <span class="s-dict__pos">{{ entry.pos }}</span>
+                      <span class="s-dict__posname">{{ entry.posName }}</span>
+                      <div class="s-dict__senses">
+                        <template v-for="(meaning, mi) in entry.meanings" :key="mi"><i v-if="mi">；</i>{{ meaning }}</template>
+                      </div>
+                    </div>
+                  </div>
+                  <div
+                    v-if="plainResult.dictionary.related && plainResult.dictionary.related.length"
+                    class="s-rel"
+                  >
+                    <div class="s-rel__cap">相关词形</div>
+                    <div
+                      v-for="(item, index) in plainResult.dictionary.related"
+                      :key="index"
+                      class="s-rel__row"
+                    >
+                      <b>{{ item.word }}</b>
+                      <span class="s-dict__pos">{{ item.pos }}</span>
+                      <span class="s-rel__m">{{ (item.meanings || []).join('；') }}</span>
+                    </div>
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="s-plain__word">
+                    <b>译文</b>
+                    <span>{{ recordDirection(plainResult) }}</span>
+                  </div>
+                  <p class="s-plain__sentence">{{ plainResult.translation }}</p>
+                </template>
 
-          <p v-if="plainError" class="s-plain__warn">{{ plainError }}</p>
-          <div v-if="plainOutput" class="s-plain__out">{{ plainOutput }}</div>
-        </section>
+                <p
+                  v-if="plainResult.term && !plainResult.dictionary"
+                  class="s-plain__hint s-plain__termhint"
+                >
+                  {{ plainResult.dictionaryNote || '当前服务商仅支持整句翻译；词性、多义项需要智谱/通义等大模型。' }}
+                </p>
+              </template>
+              <p v-else class="s-plain__empty">译文会显示在这里</p>
+            </div>
+
+            <div class="s-bar s-plain__foot">
+              <button class="s-link" type="button" @click="clearPlainInput">清空原文</button>
+              <span class="s-bar-r">
+                <button class="s-link" type="button" @click="goHome">← 返回首页</button>
+              </span>
+            </div>
+          </section>
+
+          <TextHistoryRail
+            :items="textHistory"
+            :armed="textClearArmed"
+            @select="selectTextHistory"
+            @clear="requestClearTextHistory"
+          />
+        </div>
 
         <section v-else-if="view === 'loading'" key="loading" class="s-left">
           <div class="s-print">
@@ -607,6 +814,8 @@ onUnmounted(() => {
             :trigger-type="triggerType"
             :trigger-button="triggerButton"
             :hotkey="hotkey"
+            :wake-hotkey="wakeHotkey"
+            :translate-hotkey="translateHotkey"
             :auto-launch="autoLaunch"
             :active-provider="activeProvider"
             :providers="providers"

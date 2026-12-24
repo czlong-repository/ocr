@@ -11,6 +11,8 @@ const DEFAULT_HOLD_MS = 500
 const MIN_HOLD_MS = 300
 const MAX_HOLD_MS = 1200
 const DEFAULT_HOTKEY = 'Ctrl+Alt+O'
+const DEFAULT_WAKE_HOTKEY = 'Alt+O'
+const DEFAULT_TRANSLATE_HOTKEY = 'Alt+T'
 const DEFAULT_TRIGGER_TYPE = 'mouse'
 const DEFAULT_TRIGGER_BUTTON = 'middle'
 const DEFAULT_AUTO_LAUNCH = true
@@ -24,6 +26,7 @@ function normalizeHoldMs(value) {
 
 let configCache = null
 let historyCache = null
+let textHistoryCache = null
 
 function configFile() {
   return path.join(app.getPath('userData'), 'config.json')
@@ -31,6 +34,10 @@ function configFile() {
 
 function historyFile() {
   return path.join(app.getPath('userData'), 'history.json')
+}
+
+function textHistoryFile() {
+  return path.join(app.getPath('userData'), 'text-history.json')
 }
 
 function readJson(file, fallback) {
@@ -99,6 +106,14 @@ function loadConfig() {
       ? stored.triggerButton
       : DEFAULT_TRIGGER_BUTTON,
     hotkey: typeof stored.hotkey === 'string' ? stored.hotkey.trim() : DEFAULT_HOTKEY,
+    // 唤醒前台快捷键：空字符串表示不启用
+    wakeHotkey:
+      typeof stored.wakeHotkey === 'string' ? stored.wakeHotkey.trim() : DEFAULT_WAKE_HOTKEY,
+    // 直接打开文字翻译的快捷键：空字符串表示不启用
+    translateHotkey:
+      typeof stored.translateHotkey === 'string'
+        ? stored.translateHotkey.trim()
+        : DEFAULT_TRANSLATE_HOTKEY,
     // 老配置文件里没有这一项，按默认值当作开启
     autoLaunch: stored.autoLaunch === undefined ? DEFAULT_AUTO_LAUNCH : Boolean(stored.autoLaunch),
     activeProvider: presetById(stored.activeProvider) ? stored.activeProvider : LEGACY_PROVIDER,
@@ -172,6 +187,8 @@ function publicConfig() {
     triggerType: config.triggerType,
     triggerButton: config.triggerButton,
     hotkey: config.hotkey,
+    wakeHotkey: config.wakeHotkey,
+    translateHotkey: config.translateHotkey,
     autoLaunch: config.autoLaunch,
     activeProvider: active.id,
     model: active.model,
@@ -185,6 +202,8 @@ function saveConfig({
   triggerType,
   triggerButton,
   hotkey,
+  wakeHotkey,
+  translateHotkey,
   activeProvider,
   providers,
   autoLaunch
@@ -198,6 +217,10 @@ function saveConfig({
       triggerType === 'keyboard' ? 'keyboard' : triggerType === 'mouse' ? 'mouse' : current.triggerType,
     triggerButton: TRIGGER_BUTTONS.includes(triggerButton) ? triggerButton : current.triggerButton,
     hotkey: typeof hotkey === 'string' ? hotkey.trim() : current.hotkey,
+    wakeHotkey:
+      typeof wakeHotkey === 'string' ? wakeHotkey.trim() : current.wakeHotkey,
+    translateHotkey:
+      typeof translateHotkey === 'string' ? translateHotkey.trim() : current.translateHotkey,
     autoLaunch: typeof autoLaunch === 'boolean' ? autoLaunch : current.autoLaunch,
     activeProvider: presetById(activeProvider) ? activeProvider : current.activeProvider,
     providers: {}
@@ -288,6 +311,56 @@ function clearHistory() {
   return historyCache
 }
 
+// 旧版本词典提示词漏传了原词，模型可能返回别的词的释义；
+// 这类“原文与词典词对不上”的记录直接丢掉，避免继续展示错位的译文
+function isMismatchedTextRecord(record) {
+  const dictionary = record && record.dictionary
+  if (!dictionary || typeof dictionary.word !== 'string' || !dictionary.word.trim()) return false
+  const normalize = (value) =>
+    String(value == null ? '' : value)
+      .trim()
+      .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .toLowerCase()
+  const original = normalize(record.original)
+  const word = normalize(dictionary.word)
+  return Boolean(original) && word !== original
+}
+
+// 文字翻译的历史与截图 OCR 历史分开存，互不影响
+function loadTextHistory() {
+  if (!textHistoryCache) {
+    const stored = readJson(textHistoryFile(), [])
+    const list = Array.isArray(stored) ? stored : []
+    const clean = list.filter((item) => !isMismatchedTextRecord(item))
+    if (clean.length !== list.length) {
+      console.warn('[text-history] 丢弃 %d 条词典与原词不一致的旧记录', list.length - clean.length)
+      textHistoryCache = clean
+      try {
+        writeJson(textHistoryFile(), clean)
+      } catch (err) {
+        console.error('[text-history] 清理旧记录写回失败', err)
+      }
+    } else {
+      textHistoryCache = list
+    }
+  }
+  return textHistoryCache
+}
+
+function addTextHistory(record) {
+  const list = [record, ...loadTextHistory()].slice(0, MAX_HISTORY)
+  textHistoryCache = list
+  writeJson(textHistoryFile(), list)
+  return list
+}
+
+function clearTextHistory() {
+  textHistoryCache = []
+  writeJson(textHistoryFile(), textHistoryCache)
+  return textHistoryCache
+}
+
 module.exports = {
   MAX_HISTORY,
   normalizeHoldMs,
@@ -296,5 +369,8 @@ module.exports = {
   runtimeConfig,
   loadHistory,
   addHistory,
-  clearHistory
+  clearHistory,
+  loadTextHistory,
+  addTextHistory,
+  clearTextHistory
 }

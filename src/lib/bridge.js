@@ -27,6 +27,47 @@ let mockHistory = [
 
 let ocrHandler = null
 let historyHandler = null
+let textHistoryHandler = null
+let openTranslateHandler = null
+
+// 文字翻译的独立历史（与截图 OCR 历史分开）
+let mockTextHistory = [
+  {
+    id: 'text-sample-1',
+    at: Date.now() - 1000 * 60 * 18,
+    original: 'wire',
+    translation: '金属丝；电线',
+    sourceLang: 'en',
+    targetLang: 'zh',
+    term: true,
+    dictionary: {
+      word: 'wire',
+      entries: [
+        {
+          pos: 'n.',
+          posName: '名词',
+          meanings: ['金属丝', '金属线', '细长金属材料', '电线', '导线', '电缆', '电报']
+        },
+        { pos: 'v.', posName: '动词', meanings: ['给…装电线', '用铁丝串起', '发电报'] },
+        { pos: 'adj.', posName: '形容词', meanings: ['金属线的', '用金属线制成的'] }
+      ],
+      related: [
+        { word: 'wireless', pos: 'n.', meanings: ['无线电', '无线通信', '无线电收音机'] },
+        { word: 'wired', pos: 'adj.', meanings: ['联网的', '通过计算机网络连接的', '有线的'] }
+      ]
+    }
+  },
+  {
+    id: 'text-sample-2',
+    at: Date.now() - 1000 * 60 * 60 * 4,
+    original: 'Typography is the craft of endowing human language with a durable visual form.',
+    translation: '排版，是赋予人类语言以持久的视觉形态的手艺。',
+    sourceLang: 'en',
+    targetLang: 'zh',
+    term: false,
+    dictionary: null
+  }
+]
 
 const mockProviders = [
   {
@@ -90,6 +131,8 @@ let mockHoldMs = 500
 let mockTriggerType = 'mouse'
 let mockTriggerButton = 'middle'
 let mockHotkey = 'Ctrl+Alt+O'
+let mockWakeHotkey = 'Alt+O'
+let mockTranslateHotkey = 'Alt+T'
 let mockAutoLaunch = true
 
 function mockProviderCopy() {
@@ -110,11 +153,14 @@ const mock = {
       triggerType: mockTriggerType,
       triggerButton: mockTriggerButton,
       hotkey: mockHotkey,
+      wakeHotkey: mockWakeHotkey,
+      translateHotkey: mockTranslateHotkey,
       autoLaunch: mockAutoLaunch,
       activeProvider: active.id,
       model: active.model,
       providers: mockProviderCopy(),
-      history: mockHistory.slice()
+      history: mockHistory.slice(),
+      textHistory: mockTextHistory.slice()
     }
   },
 
@@ -146,13 +192,36 @@ const mock = {
       }
     }
 
+    const nextTriggerType = payload && payload.triggerType === 'keyboard' ? 'keyboard' : 'mouse'
+    const nextHotkey =
+      payload && typeof payload.hotkey === 'string' ? payload.hotkey.trim() : mockHotkey
+    const nextWakeHotkey =
+      payload && typeof payload.wakeHotkey === 'string'
+        ? payload.wakeHotkey.trim()
+        : mockWakeHotkey
+    const nextTranslateHotkey =
+      payload && typeof payload.translateHotkey === 'string'
+        ? payload.translateHotkey.trim()
+        : mockTranslateHotkey
+    const used = [
+      nextTriggerType === 'keyboard' ? nextHotkey : '',
+      nextWakeHotkey,
+      nextTranslateHotkey
+    ]
+      .filter(Boolean)
+      .map((item) => item.toLowerCase())
+    if (new Set(used).size !== used.length) {
+      return { ok: false, message: '快捷键不能重复，请为截屏、唤醒、翻译分别设置不同的组合。' }
+    }
     mockActiveProvider = active.id
     mockHoldMs = Number(payload && payload.holdMs) || mockHoldMs
-    mockTriggerType = payload && payload.triggerType === 'keyboard' ? 'keyboard' : 'mouse'
+    mockTriggerType = nextTriggerType
     if (payload && ['middle', 'x1', 'x2'].includes(payload.triggerButton)) {
       mockTriggerButton = payload.triggerButton
     }
-    if (payload && typeof payload.hotkey === 'string') mockHotkey = payload.hotkey
+    mockHotkey = nextHotkey
+    mockWakeHotkey = nextWakeHotkey
+    mockTranslateHotkey = nextTranslateHotkey
     if (payload && typeof payload.autoLaunch === 'boolean') mockAutoLaunch = payload.autoLaunch
     return {
       ok: true,
@@ -163,6 +232,8 @@ const mock = {
         triggerType: mockTriggerType,
         triggerButton: mockTriggerButton,
         hotkey: mockHotkey,
+        wakeHotkey: mockWakeHotkey,
+        translateHotkey: mockTranslateHotkey,
         autoLaunch: mockAutoLaunch,
         activeProvider: active.id,
         model: active.model,
@@ -190,13 +261,50 @@ const mock = {
     const text = String((payload && payload.text) || '').trim()
     if (!text) return { ok: false, code: 'EMPTY', message: '请先输入要翻译的内容。' }
     const targetLang = /[\u4e00-\u9fff]/.test(text) ? 'en' : 'zh'
+    const sourceLang = targetLang === 'en' ? 'zh' : 'en'
+    const term =
+      !/[\r\n.!?。！？；;：:,，、]/.test(text) && text.length <= 48 && text.split(/\s+/).length <= 5
     await wait(600)
-    return {
-      ok: true,
-      sourceLang: targetLang === 'en' ? 'zh' : 'en',
-      targetLang,
-      translation: targetLang === 'en' ? `[mock] ${text} (translated to English)` : `[mock] ${text}（已译为简体中文）`
+    const known = mockTextHistory.find((item) => item.original === text)
+    let translation = ''
+    let dictionary = null
+    if (known) {
+      translation = known.translation
+      dictionary = known.dictionary || null
+    } else if (term && targetLang === 'zh') {
+      dictionary = {
+        word: text,
+        entries: [
+          { pos: 'n.', posName: '名词', meanings: [`（示意）${text} 的常见释义`, '（示意）另一条释义'] },
+          { pos: 'v.', posName: '动词', meanings: ['（示意）动词义'] }
+        ],
+        related: []
+      }
+      translation = dictionary.entries[0].meanings[0]
+    } else {
+      translation =
+        targetLang === 'en'
+          ? `[mock] ${text} (translated to English)`
+          : `[mock] ${text}（已译为简体中文）`
     }
+    const record = {
+      id: `mock-text-${Date.now()}`,
+      at: Date.now(),
+      original: text,
+      translation,
+      sourceLang,
+      targetLang,
+      term,
+      dictionary
+    }
+    mockTextHistory = [record, ...mockTextHistory.filter((item) => item.original !== text)].slice(0, 200)
+    if (textHistoryHandler) textHistoryHandler(mockTextHistory.slice())
+    return { ok: true, record, history: mockTextHistory.slice() }
+  },
+
+  async clearTextHistory() {
+    mockTextHistory = []
+    return { ok: true, history: [] }
   },
 
   async copyText(text) {
@@ -218,6 +326,20 @@ const mock = {
     historyHandler = handler
     return () => {
       historyHandler = null
+    }
+  },
+
+  onTextHistory(handler) {
+    textHistoryHandler = handler
+    return () => {
+      textHistoryHandler = null
+    }
+  },
+
+  onOpenTranslate(handler) {
+    openTranslateHandler = handler
+    return () => {
+      openTranslateHandler = null
     }
   }
 }

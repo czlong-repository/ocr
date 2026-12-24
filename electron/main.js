@@ -60,6 +60,8 @@ let triggerType = 'mouse'
 let triggerButton = 'middle'
 let ocrInFlight = false
 let registeredHotkey = ''
+let registeredWakeHotkey = ''
+let registeredTranslateHotkey = ''
 // 截图开始前主窗口是否在前台：决定取消截图后要不要把它叫回来
 let mainWasOnScreen = false
 
@@ -135,11 +137,49 @@ function send(channel, payload) {
   }
 }
 
+// 页面还没加载完时先排队，等 did-finish-load 再发，避免快捷键在启动瞬间按下的通知丢失
+function sendWhenReady(channel, payload) {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.once('did-finish-load', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
+    })
+    return
+  }
+  mainWindow.webContents.send(channel, payload)
+}
+
 function showMain() {
   if (!mainWindow || mainWindow.isDestroyed()) return
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.focus()
+}
+
+// 全局唤醒：无论窗口在托盘、最小化还是被其它窗口挡住，都把它提到前台
+function wakeMain() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  if (process.platform === 'win32') {
+    // Windows 会限制后台进程抢前台，临时置顶一下更稳，随即恢复
+    mainWindow.setAlwaysOnTop(true)
+    mainWindow.show()
+    mainWindow.focus()
+    mainWindow.setAlwaysOnTop(false)
+    return
+  }
+  if (process.platform === 'darwin') {
+    showMain()
+    app.focus({ steal: true })
+    return
+  }
+  showMain()
+}
+
+// 翻译快捷键：把窗口唤到前台，并让页面切到文字翻译界面
+function openTranslateView() {
+  wakeMain()
+  sendWhenReady('app:open-translate')
 }
 
 // 仅隐藏窗口、保留托盘图标；没有托盘时退回普通最小化，避免窗口再也找不回来
@@ -507,29 +547,67 @@ function stopMouseHook() {
   uiohook = null
 }
 
-function applyHotkey(accelerator, type = triggerType) {
-  // 鼠标触发时不注册全局快捷键；同一时间只保留一种触发方式
-  const next = type === 'keyboard' && typeof accelerator === 'string' ? accelerator.trim() : ''
-  if (next === registeredHotkey) return true
+function unregisterHotkey(accelerator) {
+  if (!accelerator) return
+  try {
+    globalShortcut.unregister(accelerator)
+  } catch (err) {
+    console.error('[hotkey] 注销失败', accelerator, err)
+  }
+}
 
-  if (next) {
-    try {
-      const ok = globalShortcut.register(next, () => startCapture())
-      if (!ok) {
-        console.warn('[hotkey] 快捷键被占用', next)
-        return false
-      }
-    } catch (err) {
-      console.error('[hotkey] 注册失败', next, err)
-      return false
-    }
+function registerHotkey(accelerator, handler) {
+  if (!accelerator) return true
+  try {
+    return globalShortcut.register(accelerator, handler)
+  } catch (err) {
+    console.error('[hotkey] 注册失败', accelerator, err)
+    return false
+  }
+}
+
+// 截屏、唤醒、翻译三个全局快捷键一起更新：先注销旧的，任一注册失败就完整回滚，
+// 避免快捷键互换或冲突时出现“旧的没了、新的没生效”。
+function applyShortcuts(shotAccelerator, wakeAccelerator, translateAccelerator) {
+  const nextShot = typeof shotAccelerator === 'string' ? shotAccelerator.trim() : ''
+  const nextWake = typeof wakeAccelerator === 'string' ? wakeAccelerator.trim() : ''
+  const nextTranslate = typeof translateAccelerator === 'string' ? translateAccelerator.trim() : ''
+  const used = [nextShot, nextWake, nextTranslate].filter(Boolean).map((item) => item.toLowerCase())
+  if (new Set(used).size !== used.length) {
+    return { ok: false, message: '快捷键不能重复，请为截屏、唤醒、翻译分别设置不同的组合。' }
+  }
+  if (
+    nextShot === registeredHotkey &&
+    nextWake === registeredWakeHotkey &&
+    nextTranslate === registeredTranslateHotkey
+  ) {
+    return { ok: true }
   }
 
-  if (registeredHotkey) {
-    globalShortcut.unregister(registeredHotkey)
+  const prevShot = registeredHotkey
+  const prevWake = registeredWakeHotkey
+  const prevTranslate = registeredTranslateHotkey
+  unregisterHotkey(prevShot)
+  unregisterHotkey(prevWake)
+  unregisterHotkey(prevTranslate)
+
+  let ok = registerHotkey(nextShot, () => startCapture())
+  if (ok) ok = registerHotkey(nextWake, () => wakeMain())
+  if (ok) ok = registerHotkey(nextTranslate, () => openTranslateView())
+  if (!ok) {
+    unregisterHotkey(nextShot)
+    unregisterHotkey(nextWake)
+    unregisterHotkey(nextTranslate)
+    registerHotkey(prevShot, () => startCapture())
+    registerHotkey(prevWake, () => wakeMain())
+    registerHotkey(prevTranslate, () => openTranslateView())
+    return { ok: false, message: '该快捷键已被其他程序占用，请换一个组合。' }
   }
-  registeredHotkey = next
-  return true
+
+  registeredHotkey = nextShot
+  registeredWakeHotkey = nextWake
+  registeredTranslateHotkey = nextTranslate
+  return { ok: true }
 }
 
 function fitLongEdge(image, maxEdge) {
@@ -839,7 +917,8 @@ function registerIpc() {
 
   ipcMain.handle('app:get-state', () => ({
     ...storage.publicConfig(),
-    history: storage.loadHistory()
+    history: storage.loadHistory(),
+    textHistory: storage.loadTextHistory()
   }))
 
   // 剪贴板只能在主进程访问：沙箱化的 preload 里没有 clipboard 模块
@@ -870,9 +949,40 @@ function registerIpc() {
         model: config.model,
         text
       })
-      return { ok: true, ...result }
+      const record = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        at: Date.now(),
+        original: text,
+        translation: result.translation || '',
+        sourceLang: result.sourceLang || '',
+        targetLang: result.targetLang || '',
+        dictionary: result.dictionary || null,
+        term: Boolean(result.term),
+        dictionaryNote: result.dictionaryNote || ''
+      }
+      // 文字翻译无论词/句都记一份历史；写盘失败不影响本次译文返回
+      let list = []
+      try {
+        list = storage.addTextHistory(record)
+      } catch (err) {
+        console.error('[text-history] 写入失败', err)
+        list = storage.loadTextHistory()
+      }
+      send('text-history:changed', list)
+      return { ok: true, record, history: list }
     } catch (err) {
       return { ok: false, code: err.code || 'REQUEST', message: err.message || '翻译失败，请稍后重试。' }
+    }
+  })
+
+  ipcMain.handle('text-history:clear', () => {
+    try {
+      const list = storage.clearTextHistory()
+      send('text-history:changed', list)
+      return { ok: true, history: list }
+    } catch (err) {
+      console.error('[text-history] 清空失败', err)
+      return { ok: false, message: '翻译历史清空失败。' }
     }
   })
 
@@ -884,15 +994,42 @@ function registerIpc() {
           ? payload.triggerButton
           : triggerButton
       const nextHotkey = payload && typeof payload.hotkey === 'string' ? payload.hotkey.trim() : undefined
+      const nextWakeHotkey =
+        payload && typeof payload.wakeHotkey === 'string' ? payload.wakeHotkey.trim() : undefined
+      const nextTranslateHotkey =
+        payload && typeof payload.translateHotkey === 'string'
+          ? payload.translateHotkey.trim()
+          : undefined
       const nextAutoLaunch =
         payload && typeof payload.autoLaunch === 'boolean' ? payload.autoLaunch : undefined
-      const previousHotkey = registeredHotkey
-      const previousType = triggerType
+      const previousShortcuts = {
+        shot: registeredHotkey,
+        wake: registeredWakeHotkey,
+        translate: registeredTranslateHotkey
+      }
 
-      const hotkeyChanged =
-        nextHotkey !== undefined && (nextHotkey !== previousHotkey || nextTriggerType !== previousType)
-      if (hotkeyChanged && !applyHotkey(nextHotkey, nextTriggerType)) {
-        return { ok: false, message: '该快捷键已被其他程序占用，请换一个组合。' }
+      // 鼠标触发时不注册截屏快捷键，但配置里仍保留键盘组合，方便以后切回键盘
+      const currentConfig = storage.publicConfig()
+      const shotHotkey =
+        nextTriggerType === 'keyboard'
+          ? nextHotkey !== undefined
+            ? nextHotkey
+            : registeredHotkey || currentConfig.hotkey
+          : ''
+      const wakeHotkey = nextWakeHotkey !== undefined ? nextWakeHotkey : registeredWakeHotkey
+      const translateHotkey =
+        nextTranslateHotkey !== undefined ? nextTranslateHotkey : registeredTranslateHotkey
+
+      const used = [shotHotkey, wakeHotkey, translateHotkey]
+        .filter(Boolean)
+        .map((item) => item.toLowerCase())
+      if (new Set(used).size !== used.length) {
+        return { ok: false, message: '快捷键不能重复，请为截屏、唤醒、翻译分别设置不同的组合。' }
+      }
+
+      const shortcutResult = applyShortcuts(shotHotkey, wakeHotkey, translateHotkey)
+      if (!shortcutResult.ok) {
+        return { ok: false, message: shortcutResult.message }
       }
 
       let config
@@ -903,12 +1040,15 @@ function registerIpc() {
           triggerType: nextTriggerType,
           triggerButton: nextTriggerButton,
           hotkey: nextHotkey,
+          wakeHotkey: nextWakeHotkey,
+          translateHotkey: nextTranslateHotkey,
           activeProvider: payload && payload.activeProvider,
           providers: payload && payload.providers,
           autoLaunch: nextAutoLaunch
         })
       } catch (err) {
-        if (hotkeyChanged) applyHotkey(previousHotkey, previousType)
+        // 配置没写成功，快捷键也恢复到旧状态
+        applyShortcuts(previousShortcuts.shot, previousShortcuts.wake, previousShortcuts.translate)
         throw err
       }
 
@@ -983,7 +1123,12 @@ if (!hasLock) {
     holdThreshold = saved.holdMs || DEFAULT_HOLD_MS
     triggerType = saved.triggerType === 'keyboard' ? 'keyboard' : 'mouse'
     triggerButton = ['middle', 'x1', 'x2'].includes(saved.triggerButton) ? saved.triggerButton : 'middle'
-    applyHotkey(saved.hotkey, triggerType)
+    const shortcuts = applyShortcuts(
+      triggerType === 'keyboard' ? saved.hotkey : '',
+      saved.wakeHotkey,
+      saved.translateHotkey
+    )
+    if (!shortcuts.ok) console.warn('[hotkey] 启动时注册失败：', shortcuts.message)
     setupMouseHook()
     // 每次启动按配置对齐系统开机项：程序被移动/重装后路径也能更新
     applyAutoLaunch(saved.autoLaunch)

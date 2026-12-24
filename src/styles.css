@@ -315,49 +315,268 @@ em {
   margin-top: 2px;
 }
 
-/* 文字翻译：不经过截图，输入什么就翻什么 */
+/* 文字翻译（原型 A）：左侧输入 + 词典式结果，右侧常驻历史纸条 */
 .s-plain {
-  gap: 10px;
+  gap: 0;
   min-height: 0;
-  padding-bottom: 20px;
+  padding: 22px 28px 0 36px;
   overflow: hidden;
 }
 
+.s-plain__head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+
+.s-plain__head b {
+  font-weight: 400;
+  font-size: 15px;
+  letter-spacing: 0.2em;
+}
+
+.s-plain__dir {
+  color: var(--ink2);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.s-plain__editor {
+  flex: none;
+  margin-top: 10px;
+}
+
 .s-plain__input {
-  flex: 0 0 auto;
+  display: block;
   width: 100%;
-  min-height: 118px;
-  padding: 10px 12px;
-  border: 1px solid var(--line, rgba(0, 0, 0, 0.14));
+  height: 112px;
+  min-height: 112px;
+  padding: 8px 12px;
+  border: 1px solid rgba(0, 0, 0, 0.14);
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.5);
   color: var(--ink);
   font: inherit;
   line-height: 1.7;
-  resize: vertical;
+  resize: none;
+  outline: none;
 }
 
 .s-plain__input:focus {
-  outline: none;
   border-color: var(--ink3);
 }
 
-.s-plain__warn {
+.s-plain__input::placeholder {
+  color: var(--ink3);
+}
+
+.s-plain__bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.s-plain__kbd {
+  color: var(--ink3);
+  font-size: 11px;
+}
+
+.s-plain__res {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  margin-top: 10px;
+  padding: 11px 4px 2px 0;
+  border-top: 1px solid var(--edge);
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.s-plain__res p {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.s-plain__empty {
+  padding: 22px 0;
+  color: var(--ink3);
+  font-size: 12.5px;
+  letter-spacing: 0.08em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.s-plain__empty.is-warn {
   color: var(--red);
 }
 
-.s-plain__out {
-  flex: 1 1 auto;
-  min-height: 88px;
-  padding: 10px 12px;
-  border: 1px solid var(--line, rgba(0, 0, 0, 0.14));
-  border-left: 2px solid var(--verm, #a33);
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.4);
+.s-plain__word {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding-bottom: 5px;
+}
+
+.s-plain__word b {
+  font-weight: 400;
+  font-size: 21px;
+  letter-spacing: 0.02em;
+}
+
+.s-plain__word span {
+  color: var(--ink3);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.s-plain__sentence {
+  font-size: 14px;
+  line-height: 1.95;
   white-space: pre-wrap;
-  word-break: break-word;
-  line-height: 1.75;
-  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
+.s-dict {
+  border-top: 1px dashed var(--ink3);
+}
+
+.s-dict__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px dashed rgba(170, 166, 156, 0.5);
+}
+
+.s-dict__pos {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  padding: 1px 6px;
+  border: 1px solid rgba(44, 74, 112, 0.35);
+  border-radius: 2px;
+  background: rgba(44, 74, 112, 0.05);
+  color: var(--blue);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.s-dict__posname {
+  flex: none;
+  width: 40px;
+  padding-top: 1px;
+  color: var(--ink2);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.s-dict__senses {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.85;
+}
+
+.s-dict__senses i {
+  margin: 0 2px;
+  color: var(--ink3);
+  font-style: normal;
+}
+
+.s-rel {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--edge);
+}
+
+.s-rel__cap {
+  margin-bottom: 4px;
+  color: var(--ink3);
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.s-rel__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 2px 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.s-rel__row b {
+  flex: none;
+  min-width: 66px;
+  color: var(--blue);
+  font-weight: 400;
+}
+
+.s-rel__row .s-dict__pos {
+  min-width: 30px;
+  font-size: 10.5px;
+}
+
+.s-rel__m {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink2);
+}
+
+.s-plain__hint {
+  color: var(--ink3);
+  font-size: 11px;
+}
+
+.s-plain__termhint {
+  margin-top: 6px;
+  line-height: 1.7;
+}
+
+.s-plain__foot {
+  margin-top: 8px;
+  padding: 10px 0 12px;
+}
+
+/* 文字翻译的历史纸条：在首页纸卷样式上补上“词/句”标签 */
+.s-troll .t {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.s-troll .t em {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid rgba(44, 74, 112, 0.35);
+  border-radius: 2px;
+  color: var(--blue);
+  font-style: normal;
+  font-size: 10px;
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+
+.s-troll .o,
+.s-troll .z {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .s-acts.s-bottom {
@@ -689,6 +908,9 @@ em {
   line-height: 1.85;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .s-fail {
